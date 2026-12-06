@@ -11,7 +11,7 @@ import { startScanner, pickPhoto, downscale, ocr } from './camera.js';
 import { barChart, stackedMacro, lineChart } from './charts.js';
 import { I, $, $$, toast, sheet, confirmSheet, promptSheet, busy, foodThumb, ring } from './ui.js';
 
-export const VERSION = '1.1.2';
+export const VERSION = '1.1.3';
 const st = { tab: 'home', date: todayKey(), addMeal: null, added: 0, histMode: 'stats', histRange: 7, calMonth: null, chat: [] };
 let plan = null;
 const view = () => $('#view');
@@ -25,6 +25,7 @@ function defaultMealByTime() {
   return (h < 11 ? find(/kahvalti/) : h < 15 ? find(/ogle/) : h < 18 ? find(/ara/) : find(/aksam/))?.id || S.meals[0]?.id;
 }
 function unitsOf(food) {
+  if (food.perServing) return food.units;
   const baseU = { name: food.base === 'ml' ? 'ml' : 'g', g: 1 };
   const list = [baseU];
   if (food.base === 'ml') list.push({ name: 'g (≈ml)', g: 1 });
@@ -34,7 +35,7 @@ function unitsOf(food) {
 function nutrientsFor(food, grams) { return scaleNutrients(food.per100, grams); }
 function hasData(food) { return food.per100 && food.per100.kcal != null; }
 function srcLabel(f) {
-  return { off: 'Open Food Facts', custom: 'Kendi ürünüm', recipe: 'Tarifim', ai: 'YZ tahmini' }[f.src] || (f.est ? 'Yerel liste · tahmini ortalama' : 'Yerel referans');
+  return { off: 'Open Food Facts', custom: 'Kendi ürünüm', recipe: 'Tarifim', ai: 'YZ tahmini', quick: 'Elle girildi' }[f.src] || (f.est ? 'Yerel liste · tahmini ortalama' : 'Yerel referans');
 }
 function setTab(tab) {
   st.tab = tab;
@@ -246,6 +247,34 @@ async function renderHome() {
   $$('[data-mmenu]').forEach(b => b.onclick = () => mealMenu(b.dataset.mmenu));
 }
 
+function quickAddSheet(mealId, after) {
+  let meal = mealId || defaultMealByTime();
+  const fld = (k, l, u, ph = '') => `<label class="fld"><span>${l}</span><div class="numwrap sm"><input class="input" inputmode="decimal" data-q="${k}" placeholder="${ph}"><span>${u}</span></div></label>`;
+  const s = sheet(`<h3>Hızlı ekle</h3><p class="muted">Ürünü bulamadığında kaloriyi kendin yaz. Sadece kalori yeterli; diğerleri isteğe bağlı.</p>
+    <label class="fld"><span>Ne yedin? (isteğe bağlı)</span><input class="input" id="q-name" placeholder="ör. Annemin böreği"></label>
+    <label class="fld"><span>Kalori</span><div class="numwrap"><input class="input big" id="q-kcal" inputmode="decimal" placeholder="0"><span>kcal</span></div></label>
+    <div class="grid3">${fld('protein', 'Protein', 'g', '–')}${fld('carbs', 'Karb.', 'g', '–')}${fld('fat', 'Yağ', 'g', '–')}</div>
+    <div class="meal-sel mt"><small>Öğün</small><div class="chips-x">${S.meals.map(m => `<button class="chip ${m.id === meal ? 'on' : ''}" data-m="${m.id}">${esc(m.name)}</button>`).join('')}</div></div>
+    <label class="check"><input type="checkbox" id="q-save"><span>Ürünlerime de kaydet (sonra aramada çıksın)</span></label>
+    <button class="btn big mt" id="q-ok">Ekle</button>`);
+  setTimeout(() => $('#q-kcal', s.el)?.focus(), 350);
+  $$('[data-m]', s.el).forEach(b => b.onclick = () => { meal = b.dataset.m; $$('[data-m]', s.el).forEach(x => x.classList.toggle('on', x === b)); });
+  $('#q-ok', s.el).onclick = async () => {
+    const kcal = parseNum($('#q-kcal', s.el).value);
+    if (!(kcal >= 0) || !Number.isFinite(kcal) || $('#q-kcal', s.el).value.trim() === '') { toast('Kalori gir', 'err'); return; }
+    const v = k => { const n = parseNum($(`[data-q=${k}]`, s.el).value); return Number.isFinite(n) ? n : null; };
+    const name = $('#q-name', s.el).value.trim() || 'Hızlı kalori';
+    // 1 porsiyon = 100 birim: değerler doğrudan "porsiyon başı" olarak saklanır
+    const food = { id: 'qk:' + uid(), src: 'quick', perServing: true, name, brand: '', base: 'g', units: [{ name: 'porsiyon', g: 100 }],
+      per100: { kcal, protein: v('protein'), carbs: v('carbs'), fat: v('fat'), sugar: null, fiber: null, salt: null } };
+    await addEntry(food, 1, { name: 'porsiyon', g: 100 }, meal);
+    if ($('#q-save', s.el).checked) { const cf = { ...food, id: 'cf:' + uid(), src: 'custom' }; S.customFoods[cf.id] = cf; await save('customFoods'); }
+    s.close(); toast(`${mealName(meal)} öğününe eklendi`);
+    if (st.tab === 'add') { st.added++; const h = $('.add-h'); let bd = $('.added-badge', h); if (!bd) { bd = document.createElement('span'); bd.className = 'added-badge'; h.appendChild(bd); } bd.textContent = `${st.added} eklendi`; }
+    after?.();
+  };
+}
+
 function openAdd(mealId) {
   st.addMeal = mealId || defaultMealByTime();
   st.added = 0;
@@ -267,9 +296,11 @@ function mealMenu(mealId) {
   const s = sheet(`<h3>${esc(mealName(mealId))}</h3>
     <button class="list-btn" id="mm-y">${I.copy}<span>Dünkü ${esc(mealName(mealId))} öğününü kopyala</span></button>
     ${!isToday ? `<button class="list-btn" id="mm-t">${I.copy}<span>Bu öğünü bugüne kopyala</span></button>` : ''}
+    <button class="list-btn" id="mm-q">${I.edit}<span>Hızlı kalori ekle (ürün aramadan)</span></button>
     <button class="list-btn" id="mm-s">${I.star}<span>Bu öğünü kaydet (tek dokunuşla tekrar eklemek için)</span></button>
     <button class="list-btn danger" id="mm-c">${I.trash}<span>Öğündeki kayıtları sil</span></button>
     <button class="btn ghost mt" data-close>Kapat</button>`);
+  $('#mm-q', s.el).onclick = () => { s.close(); quickAddSheet(mealId, () => renderHome()); };
   $('#mm-s', s.el).onclick = async () => {
     const src = (await getDay(st.date)).filter(e => e.meal === mealId);
     if (!src.length) { toast('Bu öğünde kayıt yok', 'info'); return; }
@@ -504,7 +535,7 @@ function itemRow(f) {
   return `<button class="item" data-key="${esc(foodKey(f))}">
     ${foodThumb(f)}
     <div class="it-t"><b>${esc(f.name)}</b><small>${f.brand ? `<span class="brand">${esc(f.brand)}</span>` : ''}${f.quantity ? ` · ${esc(f.quantity)}` : ''}${f.est ? ' · tahmini' : ''}</small>
-      ${k != null ? `<span class="it-m">${fmt(k)} kcal · P ${fmt(m.protein ?? 0, 1)} · K ${fmt(m.carbs ?? 0, 1)} · Y ${fmt(m.fat ?? 0, 1)} <em>/100 ${f.base}</em></span>` : '<span class="it-m nodata">Besin değeri yok</span>'}
+      ${k != null ? `<span class="it-m">${fmt(k)} kcal · P ${fmt(m.protein ?? 0, 1)} · K ${fmt(m.carbs ?? 0, 1)} · Y ${fmt(m.fat ?? 0, 1)} <em>/${f.perServing ? 'porsiyon' : '100 ' + f.base}</em></span>` : '<span class="it-m nodata">Besin değeri yok</span>'}
     </div>
     <span class="tick">${I.check}</span>
   </button>`;
@@ -525,6 +556,7 @@ function renderAdd() {
       <button data-tool="label">${I.label}<span>Etiket</span></button>
       <button data-tool="pack">${I.box}<span>Ambalaj</span></button>
       <button data-tool="meal">${I.camera}<span>Yemek foto</span></button>
+      <button data-tool="quick">${I.edit}<span>Hızlı ekle</span></button>
     </div>
     <div id="a-note"></div>
     <div id="results"></div>
@@ -541,7 +573,7 @@ function renderAdd() {
   q.addEventListener('input', () => onQuery(q.value));
   q.addEventListener('keydown', e => { if (e.key === 'Enter') { q.blur(); clearTimeout(searchTimer); remoteSearch(q.value, 1); } });
   $('#q-x').onclick = () => { q.value = ''; onQuery(''); q.focus(); };
-  $$('[data-tool]').forEach(b => b.onclick = () => ({ barcode: scanBarcode, label: () => scanLabel(), pack: scanPackage, meal: scanMealPhoto }[b.dataset.tool])());
+  $$('[data-tool]').forEach(b => b.onclick = () => ({ barcode: scanBarcode, label: () => scanLabel(), pack: scanPackage, meal: scanMealPhoto, quick: () => quickAddSheet(st.addMeal) }[b.dataset.tool])());
   if (pendingSelect) { const f = pendingSelect; pendingSelect = null; showSingle(f); }
   else if (curQ) { q.value = curQ; onQuery(curQ, true); }
   else renderEmptyLists();

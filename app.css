@@ -485,3 +485,6 @@ select.input { background-image: linear-gradient(45deg, transparent 50%, var(--m
 [data-theme="dark"] .cal-d.wup { background: #3A2F1B; } [data-theme="dark"] .cal-d.wup small.dd { color: #E8C88A; }
 .lwdn::before { background: #BFE0C5; } .lwup::before { background: #EBCF96; }
 .kvs b.up { color: var(--warn); } .kvs b.dn { color: #2F8F4E; }
+.tools { grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.tools button { font-size: 11px; padding: 11px 2px 9px; }
+.grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0 8px; }

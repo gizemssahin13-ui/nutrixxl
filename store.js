@@ -147,8 +147,8 @@ export function trackUse(food) {
 }
 
 export function slimFood(f) {
-  const { id, code, name, brand, image, per100, base, units, est, src, quantity, alias, cat } = f;
-  return { id, code, name, brand, image, per100, base, units, est, src, quantity, alias, cat };
+  const { id, code, name, brand, image, per100, base, units, est, src, quantity, alias, cat, perServing } = f;
+  return { id, code, name, brand, image, per100, base, units, est, src, quantity, alias, cat, perServing };
 }
 
 export async function exportBackup({ includeKey = false } = {}) {
