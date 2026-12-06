@@ -1,17 +1,17 @@
 // NUTRIX — ana uygulama
-import { S, loadAll, save, getDay, setDay, getDays, allDayKeys, foodKey, trackUse, slimFood, exportBackup, importBackup, wipeAll, logWeight, cache } from './store.js';
-import { computePlan, ACTIVITY, EXERCISE, GOALS, scaleNutrients, sumEntries } from './calc.js';
+import { S, loadAll, save, getDay, setDay, getDays, allDayKeys, foodKey, trackUse, slimFood, exportBackup, importBackup, wipeAll, logWeight, deleteWeight, cache } from './store.js';
+import { computePlan, ACTIVITY, EXERCISE, GOALS, scaleNutrients, sumEntries, weightInsights, movingAverage, defaultWaterGoal } from './calc.js';
 import { LOCAL_FOODS, BRANDS_TR } from './foods-tr.js';
 import { norm, tokens, matchScore, fmt, round, parseNum, todayKey, addDays, daysBetween, prettyDate, parseKey, TR_MONTHS, uid, esc } from './text.js';
 import { searchProducts, getProduct } from './off.js';
 import { parseNutritionLabel } from './labelparse.js';
 import { quickCalc, suggest } from './quickcalc.js';
-import { aiReady, chat as aiChat, analyzeFoodPhoto, identifyPackage, testAi } from './ai.js';
+import { aiReady, chat as aiChat, analyzeFoodPhoto, identifyPackage, testAi, PROVIDERS, provider, providerLabel } from './ai.js';
 import { startScanner, pickPhoto, downscale, ocr } from './camera.js';
 import { barChart, stackedMacro, lineChart } from './charts.js';
 import { I, $, $$, toast, sheet, confirmSheet, promptSheet, busy, foodThumb, ring } from './ui.js';
 
-export const VERSION = '1.0.1';
+export const VERSION = '1.1.0';
 const st = { tab: 'home', date: todayKey(), addMeal: null, added: 0, histMode: 'stats', histRange: 7, calMonth: null, chat: [] };
 let plan = null;
 const view = () => $('#view');
@@ -66,6 +66,7 @@ const OB_STEPS = [
     read: () => ({ targetDate: $('#f').value || null }) },
   { id: 'activity', title: 'Günlük aktivite seviyen', sub: 'Egzersiz hariç, günlük hayatın.', html: d => choice(ACTIVITY.map(a => [a.id, a.label, a.desc]), d.activity), read: () => ({ activity: choiceRead('Bir seviye seç.') }) },
   { id: 'exercise', title: 'Ne sıklıkla egzersiz yapıyorsun?', html: d => choice(EXERCISE.map(a => [a.id, a.label, a.desc]), d.exercise), read: () => ({ exercise: choiceRead('Bir seçim yap.') }) },
+  { id: 'weigh', title: 'Ne sıklıkla tartılmak istersin?', sub: 'Tartı günü geldiğinde hatırlatırım; istediğin zaman değiştirebilirsin.', html: d => choice([['gunluk', 'Her gün', 'Günlük dalgalanmaları yorumlarım'], ['haftalik', 'Haftada bir', 'Aynı gün, aynı saatte tartılmak daha tutarlı'], ['serbest', 'Serbest', 'Hatırlatma olmasın']], d.weigh), read: () => ({ weigh: choiceRead('Bir seçim yap.') }) },
   { id: 'meals', title: 'Günlük öğün düzenin', sub: 'Sonra istediğin gibi değiştirebilirsin.', html: d => mealPicker(d.meals), read: () => { const m = $$('.mp input:checked').map(i => i.value); if (!m.length) throw 'En az bir öğün seç.'; return { meals: m }; } },
   { id: 'summary', title: 'Planın hazır', html: d => summaryHtml(d), read: () => ({}) },
 ];
@@ -142,7 +143,9 @@ async function finishOnboarding() {
   const d = ob.d;
   S.profile = { name: d.name, age: d.age, sex: d.sex, height: d.height, weight: d.weight, targetWeight: d.targetWeight ?? d.weight, targetDate: d.targetDate || null, activity: d.activity, exercise: d.exercise, goal: d.goal, startWeight: d.weight, startDate: todayKey() };
   S.meals = d.meals.map(name => ({ id: uid(), name }));
-  await save('profile'); await save('meals');
+  S.settings.weighFreq = d.weigh || 'serbest';
+  S.settings.weighDay = new Date().getDay();
+  await save('profile'); await save('meals'); await save('settings');
   await logWeight(d.weight);
   recompute();
   document.body.classList.remove('no-tab');
@@ -194,11 +197,14 @@ async function renderHome() {
         <div><small>Kalan</small><b class="${left < 0 ? 'neg' : ''}">${fmt(left)}</b></div>
       </div>
     </div>
+    <div class="maint">${I.scale}<span>${plan.effectiveGoal === 'koru' ? `Kilonu korumak için günde yaklaşık <b>${fmt(plan.tdee)} kcal</b> almalısın.` : `Kilonu korumak için günde ~<b>${fmt(plan.tdee)} kcal</b> yeterli. Hedefin için <b>${fmt(plan.calories)} kcal</b> (${plan.dailyDelta > 0 ? '+' : ''}${fmt(plan.dailyDelta)}).`}</span></div>
+    ${isToday && weighDue() ? `<button class="card weigh" id="weigh-due">${I.scale}<div><b>Bugün tartılma günün</b><small>${S.settings.weighFreq === 'gunluk' ? 'Günlük tartı' : 'Haftalık tartı'} · Kilonu girmek için dokun</small></div>${I.right}</button>` : ''}
     <div class="card macros">
       ${macro('Protein', tot.protein, plan.protein, 'p')}
       ${macro('Karbonhidrat', tot.carbs, plan.carbs, 'c')}
       ${macro('Yağ', tot.fat, plan.fat, 'f')}
     </div>
+    ${waterCard(st.date)}
     <div class="stats3">
       <button class="card stat" id="st-w"><small>Mevcut kilo</small><b>${fmt(p.weight, 1)}<small> kg</small></b><span class="hint">${I.plus}</span></button>
       <div class="card stat"><small>Hedef kilo</small><b>${fmt(p.targetWeight, 1)}<small> kg</small></b></div>
@@ -212,7 +218,9 @@ async function renderHome() {
   $('#d-prev').onclick = () => { st.date = addDays(st.date, -1); renderHome(); };
   $('#d-next').onclick = () => { if (!isToday) { st.date = addDays(st.date, 1); renderHome(); } };
   $('#d-today').onclick = () => { st.date = todayKey(); renderHome(); };
-  $('#st-w').onclick = weightSheet;
+  $('#st-w').onclick = () => weightSheet();
+  $('#weigh-due')?.addEventListener('click', () => weightSheet());
+  bindWater();
   $$('[data-add]').forEach(b => b.onclick = () => openAdd(b.dataset.add));
   $$('[data-entry]').forEach(b => b.onclick = () => editEntrySheet(entries.find(e => e.id === b.dataset.entry)));
   $$('[data-mmenu]').forEach(b => b.onclick = () => mealMenu(b.dataset.mmenu));
@@ -239,8 +247,18 @@ function mealMenu(mealId) {
   const s = sheet(`<h3>${esc(mealName(mealId))}</h3>
     <button class="list-btn" id="mm-y">${I.copy}<span>Dünkü ${esc(mealName(mealId))} öğününü kopyala</span></button>
     ${!isToday ? `<button class="list-btn" id="mm-t">${I.copy}<span>Bu öğünü bugüne kopyala</span></button>` : ''}
+    <button class="list-btn" id="mm-s">${I.star}<span>Bu öğünü kaydet (tek dokunuşla tekrar eklemek için)</span></button>
     <button class="list-btn danger" id="mm-c">${I.trash}<span>Öğündeki kayıtları sil</span></button>
     <button class="btn ghost mt" data-close>Kapat</button>`);
+  $('#mm-s', s.el).onclick = async () => {
+    const src = (await getDay(st.date)).filter(e => e.meal === mealId);
+    if (!src.length) { toast('Bu öğünde kayıt yok', 'info'); return; }
+    s.close();
+    const name = await promptSheet('Kayıtlı öğün adı', `Benim ${mealName(mealId).toLocaleLowerCase('tr-TR')}m`);
+    if (!name) return;
+    S.savedMeals = [...S.savedMeals, { id: uid(), name, items: src.map(e => ({ food: e.food, amount: e.amount, unit: e.unit })) }];
+    await save('savedMeals'); toast('Öğün kaydedildi · Ekle › Öğünlerim');
+  };
   const copy = async (from, to) => {
     const src = (await getDay(from)).filter(e => e.meal === mealId);
     if (!src.length) { toast('Kopyalanacak kayıt yok', 'info'); return; }
@@ -258,17 +276,98 @@ function mealMenu(mealId) {
   };
 }
 
-function weightSheet() {
-  const s = sheet(`<h3>Kilo kaydı</h3><p class="muted">Kilonu güncellediğinde bütün hedefler otomatik yeniden hesaplanır.</p>
-    <div class="numwrap"><input class="input big" id="w-in" inputmode="decimal" value="${S.profile.weight}"><span>kg</span></div>
+function latestWeightEntry() { return [...S.weights].sort((x, y) => y.date.localeCompare(x.date))[0]; }
+
+function weighDue() {
+  const f = S.settings.weighFreq;
+  if (f === 'serbest') return false;
+  const today = todayKey();
+  if (S.weights.some(w => w.date === today)) return false;
+  if (f === 'gunluk') return true;
+  const last = latestWeightEntry();
+  return new Date().getDay() === +S.settings.weighDay || (last && daysBetween(last.date, today) >= 7);
+}
+
+function weightSheet(date = todayKey()) {
+  const existing = S.weights.find(w => w.date === date);
+  const s = sheet(`<h3>Kilo kaydı</h3><p class="muted">İstediğin gün kaydedebilirsin. En güncel tarihli kilon hedeflerini otomatik yeniden hesaplar.</p>
+    <label class="fld"><span>Tarih</span><input class="input" type="date" id="w-date" max="${todayKey()}" value="${date}"></label>
+    <div class="numwrap mt"><input class="input big" id="w-in" inputmode="decimal" value="${existing?.kg ?? S.profile.weight}"><span>kg</span></div>
     <button class="btn big mt" id="w-ok">Kaydet</button>`);
+  $('#w-date', s.el).onchange = e => { const ex = S.weights.find(w => w.date === e.target.value); if (ex) $('#w-in', s.el).value = ex.kg; };
   $('#w-ok', s.el).onclick = async () => {
     const v = parseNum($('#w-in', s.el).value);
+    const d = $('#w-date', s.el).value || todayKey();
     if (!(v >= 30 && v <= 300)) { toast('Geçerli bir kilo gir', 'err'); return; }
-    S.profile.weight = v; await save('profile'); await logWeight(v);
-    recompute(); s.close(); toast('Kilo kaydedildi, hedefler güncellendi'); render();
+    if (d > todayKey()) { toast('Gelecek tarihe kilo girilemez', 'err'); return; }
+    await logWeight(v, d);
+    await syncProfileWeight();
+    s.close();
+    showWeightInsights(d);
+    render();
   };
 }
+
+async function syncProfileWeight() {
+  const last = latestWeightEntry();
+  if (last && last.kg !== S.profile.weight) { S.profile.weight = last.kg; await save('profile'); }
+  recompute();
+}
+
+function showWeightInsights(date) {
+  const ins = weightInsights(S.weights, date, S.profile, plan);
+  const w = S.weights.find(x => x.date === date);
+  const s = sheet(`<h3>${fmt(w.kg, 1)} kg kaydedildi</h3><p class="muted">${prettyDate(date)}${date === latestWeightEntry()?.date ? ' · hedefler güncellendi' : ''}</p>
+    ${warnHtml(ins)}
+    <button class="btn big mt" data-close>Tamam</button>`);
+}
+
+function waterGoal() { return S.settings.waterGoal || defaultWaterGoal(S.profile.weight); }
+function waterCard(date) {
+  const ml = S.water[date] || 0, goal = waterGoal(), g = S.settings.glass || 250;
+  const cups = Math.max(1, Math.round(goal / g)), filled = Math.floor(ml / g);
+  return `<div class="card water">
+    <div class="row between"><div><h3>Su</h3><small class="muted">${fmt(ml / 1000, 2)} / ${fmt(goal / 1000, 1)} L · bardak ${g} ml</small></div>
+      <div class="row gap"><button class="icon-btn sm" id="w-minus" ${ml ? '' : 'disabled'}>−</button><button class="add-pill water-add" id="w-plus">${I.plus}<span>${g} ml</span></button></div></div>
+    <div class="cups">${Array.from({ length: Math.min(cups, 16) }, (_, i) => `<i class="${i < filled ? 'on' : ''}"></i>`).join('')}</div>
+    <div class="bar w"><i style="width:${Math.min(100, ml / goal * 100)}%"></i></div>
+  </div>`;
+}
+function bindWater() {
+  const upd = async d => {
+    const g = S.settings.glass || 250;
+    const cur = S.water[st.date] || 0;
+    const nv = Math.max(0, cur + d * g);
+    S.water = { ...S.water, [st.date]: nv };
+    if (!nv) delete S.water[st.date];
+    await save('water');
+    const old = $('.card.water');
+    const tmp = document.createElement('div'); tmp.innerHTML = waterCard(st.date);
+    old.replaceWith(tmp.firstElementChild); bindWater();
+    if (d > 0 && cur < waterGoal() && nv >= waterGoal()) toast('Günlük su hedefine ulaştın 💧');
+  };
+  $('#w-plus')?.addEventListener('click', () => upd(1));
+  $('#w-minus')?.addEventListener('click', () => upd(-1));
+}
+
+function measureSheet(date = todayKey()) {
+  const ex = S.measures.find(m => m.date === date) || {};
+  const F = MEASURES.map(([k, l, u]) => `<label class="fld"><span>${l}</span><div class="numwrap sm"><input class="input" inputmode="decimal" data-ms="${k}" value="${ex[k] ?? ''}" placeholder="–"><span>${u}</span></div></label>`).join('');
+  const s = sheet(`<h3>Vücut ölçüleri</h3><p class="muted">Sadece ölçtüğün alanları doldurman yeterli.</p>
+    <label class="fld"><span>Tarih</span><input class="input" type="date" id="ms-date" max="${todayKey()}" value="${date}"></label>
+    <div class="grid2">${F}</div>
+    <button class="btn big mt" id="ms-ok">Kaydet</button>`, { full: true });
+  $('#ms-ok', s.el).onclick = async () => {
+    const d = $('#ms-date', s.el).value || todayKey();
+    const rec = { date: d };
+    let any = false;
+    $$('[data-ms]', s.el).forEach(i => { const v = parseNum(i.value); if (Number.isFinite(v) && v > 0) { rec[i.dataset.ms] = v; any = true; } });
+    if (!any) { toast('En az bir ölçü gir', 'err'); return; }
+    S.measures = [...S.measures.filter(m => m.date !== d), rec].sort((x, y) => x.date.localeCompare(y.date));
+    await save('measures'); s.close(); toast('Ölçüler kaydedildi'); render();
+  };
+}
+const MEASURES = [['waist', 'Bel', 'cm'], ['hip', 'Kalça', 'cm'], ['chest', 'Göğüs', 'cm'], ['arm', 'Kol', 'cm'], ['thigh', 'Uyluk', 'cm'], ['neck', 'Boyun', 'cm'], ['fat', 'Vücut yağı', '%']];
 
 // ---------------------------------------------------------------- porsiyon paneli
 function portionPanel(food, { amount, unitIdx = 0, mealId, onOk, okLabel = 'Günlüğe ekle', showMeal = true, onDelete } = {}) {
@@ -429,13 +528,14 @@ function renderAdd() {
 }
 
 function renderEmptyLists() {
-  const tabs = [['recent', 'Son'], ['freq', 'Sık'], ['fav', 'Favori'], ['recipes', 'Tariflerim'], ['mine', 'Ürünlerim']];
+  const tabs = [['recent', 'Son'], ['freq', 'Sık'], ['fav', 'Favori'], ['saved', 'Öğünlerim'], ['recipes', 'Tarifler'], ['mine', 'Ürünlerim']];
   let list = [];
   if (addListTab === 'recent') list = S.recents;
   if (addListTab === 'freq') list = Object.values(S.freq).sort((a, b) => b.count - a.count).slice(0, 30).map(x => x.food);
   if (addListTab === 'fav') list = Object.values(S.favorites);
   if (addListTab === 'recipes') list = S.recipes;
   if (addListTab === 'mine') list = Object.values(S.customFoods);
+  if (addListTab === 'saved') return renderSavedMeals(tabs);
   const empty = { recent: 'Eklediğin ürünler burada görünecek.', freq: 'Sık tükettiklerin burada görünecek.', fav: 'Porsiyon ekranındaki yıldızla favori ekleyebilirsin.', recipes: 'Henüz tarif yok.', mine: 'Etiketten veya elle eklediğin ürünler burada görünür.' }[addListTab];
   $('#results').innerHTML = `<div class="seg">${tabs.map(([k, l]) => `<button class="${k === addListTab ? 'on' : ''}" data-lt="${k}">${l}</button>`).join('')}</div>
     ${addListTab === 'recipes' ? `<button class="btn ghost wide" id="new-recipe">${I.plus} Yeni tarif oluştur</button>` : ''}
@@ -445,6 +545,26 @@ function renderEmptyLists() {
   $('#new-recipe')?.addEventListener('click', () => recipeEditor());
   $('#new-custom')?.addEventListener('click', () => customFoodEditor({}));
   bindList($('#list'), list);
+}
+
+function renderSavedMeals(tabs) {
+  const tot = sm => sm.items.reduce((a, it) => a + (nutrientsFor(it.food, it.amount * it.unit.g).kcal || 0), 0);
+  $('#results').innerHTML = `<div class="seg">${tabs.map(([k, l]) => `<button class="${k === addListTab ? 'on' : ''}" data-lt="${k}">${l}</button>`).join('')}</div>
+    <div class="list" id="list">${S.savedMeals.length ? S.savedMeals.map(sm => `<div class="item saved"><div class="thumb md noimg"><span class="ph">${I.food}</span></div>
+      <div class="it-t"><b>${esc(sm.name)}</b><small>${sm.items.length} ürün · ${fmt(tot(sm))} kcal</small><span class="it-m">${esc(sm.items.map(i => i.food.name).join(', ')).slice(0, 90)}</span></div>
+      <button class="icon-btn sm" data-smx="${sm.id}">${I.trash}</button><button class="add-pill" data-sma="${sm.id}">${I.plus}<span>Ekle</span></button></div>`).join('')
+      : `<div class="empty">Ana ekranda bir öğünün ••• menüsünden "Bu öğünü kaydet" diyerek tek dokunuşla eklenebilen öğünler oluşturabilirsin.</div>`}</div>`;
+  $$('[data-lt]').forEach(b => b.onclick = () => { addListTab = b.dataset.lt; renderEmptyLists(); });
+  $$('[data-sma]').forEach(b => b.onclick = async () => {
+    const sm = S.savedMeals.find(x => x.id === b.dataset.sma);
+    for (const it of sm.items) await addEntry(it.food, it.amount, it.unit, st.addMeal);
+    st.added += sm.items.length;
+    toast(`"${sm.name}" ${mealName(st.addMeal)} öğününe eklendi`);
+  });
+  $$('[data-smx]').forEach(b => b.onclick = async () => {
+    if (!await confirmSheet('Kayıtlı öğün silinsin mi?', 'Geçmiş kayıtların etkilenmez.', 'Sil')) return;
+    S.savedMeals = S.savedMeals.filter(x => x.id !== b.dataset.smx); await save('savedMeals'); renderEmptyLists();
+  });
 }
 
 function bindList(container, foods) {
@@ -677,11 +797,11 @@ async function scanPackage() {
   try {
     let query = '', how = '';
     if (aiReady()) {
-      b.set('Yapay zekâ ambalajı okuyor (Google Gemini)…');
+      b.set('Yapay zekâ ambalajı okuyor…');
       const img = await downscale(file, 1024);
-      const r = await identifyPackage(img.base64);
+      const r = await identifyPackage(img.dataUrl);
       query = (r.searchQuery || `${r.brand || ''} ${r.product || ''}`).trim();
-      how = `Yapay zekâ tanıması (güven: ${esc(r.confidence || '?')})`;
+      how = `Yapay zekâ tanıması · ${esc(providerLabel())} (güven: ${esc(r.confidence || '?')})`;
     } else {
       const img = await downscale(file, 1400, { gray: true });
       const text = await ocr(img.canvas, { mode: 'sparse', onProgress: (s, p) => b.set(/load|init/i.test(s) ? 'OCR modeli yükleniyor (ilk seferde ~16 MB)…' : 'Ambalaj yazıları okunuyor…', p) });
@@ -720,18 +840,18 @@ function queryFromPackageText(text) {
 async function scanMealPhoto() {
   if (!aiReady()) {
     const s = sheet(`<h3>Fotoğraftan yemek analizi</h3>
-      <p>Bu özellik için yapay zekâ bağlantısı gerekir. iPhone tarayıcısında ücretsiz, cihaz üzerinde çalışan ve Türk yemeklerini güvenilir biçimde tanıyıp gramaj tahmin eden bir model şu an mevcut değil; sahte sonuç göstermemek için bu özellik bağlantısız kapalı tutuldu.</p>
-      <p class="muted">Profil › Yapay zekâ bölümünden kendi ücretsiz Google Gemini anahtarını ekleyebilirsin. Bu durumda fotoğraf analiz için Google'a gönderilir.</p>
+      <p>Bu özellik için yapay zekâ bağlantısı gerekir; şu an kapalı${provider() === 'gemini' ? ' (Gemini anahtarı girilmemiş)' : ''}.</p>
+      <p class="muted">Profil › Yapay zekâ bölümünden "Otomatik ücretsiz" seçeneğini açabilirsin. Bu durumda fotoğraf analiz için seçtiğin servise gönderilir.</p>
       <button class="btn big" id="mp-set">Yapay zekâ ayarları</button><button class="btn ghost mt" data-close>Vazgeç</button>`);
     $('#mp-set', s.el).onclick = () => { s.close(); setTab('profile'); setTimeout(() => $('#ai-card')?.scrollIntoView({ behavior: 'smooth' }), 200); };
     return;
   }
   const file = await pickPhoto({ camera: true });
   if (!file) return;
-  const b = busy('Fotoğraf analiz ediliyor (Google Gemini)…');
+  const b = busy(`Fotoğraf analiz ediliyor (${providerLabel()})…`);
   try {
     const img = await downscale(file, 1024, { quality: 0.8 });
-    const r = await analyzeFoodPhoto(img.base64);
+    const r = await analyzeFoodPhoto(img.dataUrl);
     b.close();
     mealResultSheet(r, img.dataUrl);
   } catch (e) { b.close(); toast(e.message || 'Analiz başarısız', 'err'); }
@@ -856,8 +976,8 @@ function mealCardHtml(meal, idx) {
 async function renderChat() {
   const ready = aiReady();
   view().innerHTML = `<section class="chat">
-    <header class="top"><div><small class="muted">${ready ? 'Google Gemini bağlı' : 'Yerel hesaplayıcı'}</small><h1>Asistan</h1></div>${st.chat.length ? `<button class="icon-btn sm" id="c-clear">${I.trash}</button>` : ''}</header>
-    ${ready ? '' : `<div class="card mode">${I.info}<div><b>Yerel hesaplayıcı modundasın</b><p>Bu mod gerçek yapay zekâ değildir. "150 g tavuk, 100 g pilav ve bir kaşık yağ" gibi miktarlı yazımları yerel besin listesiyle hesaplar ve kalan kalorine göre basit öneriler verir. Serbest sorular için kendi ücretsiz Gemini anahtarını bağlayabilirsin.</p><button class="btn sm" id="c-set">Yapay zekâyı bağla</button></div></div>`}
+    <header class="top"><div><small class="muted">${ready ? esc(providerLabel()) : 'Yerel hesaplayıcı'}</small><h1>Asistan</h1></div>${st.chat.length ? `<button class="icon-btn sm" id="c-clear">${I.trash}</button>` : ''}</header>
+    ${ready ? '' : `<div class="card mode">${I.info}<div><b>Yerel hesaplayıcı modundasın</b><p>Bu mod gerçek yapay zekâ değildir. Miktarlı yazımları yerel besin listesiyle hesaplar ve kalan kalorine göre basit öneriler verir. Serbest sorular için yapay zekâyı açabilirsin.</p><button class="btn sm" id="c-set">Yapay zekâ ayarları</button></div></div>`}
     <div class="msgs" id="msgs">${st.chat.map((m, i) => msgHtml(m, i)).join('')}</div>
     ${st.chat.length ? '' : `<div class="sugg">${['Bir tabak kremalı tavuklu makarna kaç kalori?', 'Dışarıda yediğim tavuk dürümün besin değerleri ne olabilir?', '150 gram tavuk, 100 gram pilav ve bir kaşık yağ toplam kaç kalori?', 'Bugün protein hedefimi tamamlamak için ne yiyebilirim?', 'Kalan kalorime göre akşam ne yiyebilirim?'].map(t => `<button class="chip">${t}</button>`).join('')}</div>`}
     <form class="composer" id="c-form"><textarea id="c-in" rows="1" placeholder="Bir yemek veya soru yaz…"></textarea><button class="send" type="submit">${I.send}</button></form>
@@ -892,7 +1012,12 @@ async function renderChat() {
     try {
       const entries = await getDay(todayKey());
       reply = ready ? await aiChat(st.chat.filter(m => !m.local).slice(-16), aiContext(entries)) : localAnswer(text, entries);
-    } catch (err) { reply = { text: '⚠️ ' + (err.message || 'Bir hata oluştu.'), error: true }; }
+    } catch (err) {
+      // Yapay zekâya ulaşılamazsa yerel hesaplayıcıyla yanıt ver
+      const entries = await getDay(todayKey());
+      const loc = localAnswer(text, entries);
+      reply = loc.meal ? { ...loc, text: `⚠️ ${err.message || 'Yapay zekâya ulaşılamadı.'}\n\nYerel hesaplayıcı sonucu:\n${loc.text}` } : { text: '⚠️ ' + (err.message || 'Bir hata oluştu.'), error: true };
+    }
     st.chat.push({ role: 'bot', ...reply });
     $('#typing')?.remove();
     msgs.insertAdjacentHTML('beforeend', msgHtml(st.chat.at(-1), st.chat.length - 1));
@@ -951,7 +1076,13 @@ async function renderHistory() {
   const lbl = k => n <= 7 ? ['Pz', 'Pt', 'Sa', 'Ça', 'Pe', 'Cu', 'Ct'][parseKey(k).getDay()] : String(parseKey(k).getDate());
   const p = S.profile;
   const toGo = round(p.targetWeight - p.weight, 1);
-  const wts = S.weights.slice(-30).map(w => ({ label: `${parseKey(w.date).getDate()}.${parseKey(w.date).getMonth() + 1}`, value: w.kg }));
+  const ma = movingAverage(S.weights).slice(-30);
+  const wts = ma.map(w => ({ label: `${parseKey(w.date).getDate()}.${parseKey(w.date).getMonth() + 1}`, value: w.kg, avg: w.avg }));
+  const ms = S.measures;
+  const mKey = st.mKey || 'waist';
+  const mPts = ms.filter(m => m[mKey] != null).slice(-20).map(m => ({ label: `${parseKey(m.date).getDate()}.${parseKey(m.date).getMonth() + 1}`, value: m[mKey] }));
+  const lastM = ms[ms.length - 1], firstM = ms[0];
+  const wDays = Array.from({ length: 7 }, (_, i) => addDays(todayKey(), i - 6));
   const mAvg = logged.length ? { p: logged.reduce((a, s) => a + s.t.protein, 0) / logged.length, c: logged.reduce((a, s) => a + s.t.carbs, 0) / logged.length, f: logged.reduce((a, s) => a + s.t.fat, 0) / logged.length } : null;
   $('#h-body').innerHTML = `
     <div class="seg"><button data-r="7" class="${n === 7 ? 'on' : ''}">7 gün</button><button data-r="30" class="${n === 30 ? 'on' : ''}">30 gün</button><button data-r="90" class="${n === 90 ? 'on' : ''}">90 gün</button></div>
@@ -964,10 +1095,29 @@ async function renderHistory() {
     <div class="card"><h3>Makro dağılımı <small class="muted">(kcal)</small></h3>${stackedMacro(n <= 30 ? sums.map(s => ({ label: n <= 7 ? lbl(s.k) : (parseKey(s.k).getDate() % 5 === 0 ? lbl(s.k) : ''), p: s.t.protein, c: s.t.carbs, f: s.t.fat })) : weekly(sums))}
       <div class="legend"><span class="lp">Protein</span><span class="lc">Karbonhidrat</span><span class="lf">Yağ</span></div>
       ${mAvg ? `<p class="fine">Kayıtlı günlerin ortalaması: P ${fmt(mAvg.p)} g / ${plan.protein} · K ${fmt(mAvg.c)} g / ${plan.carbs} · Y ${fmt(mAvg.f)} g / ${plan.fat}</p>` : ''}</div>
-    <div class="card"><div class="row between"><h3>Kilo</h3><button class="btn sm ghost" id="h-w">${I.plus} Kilo ekle</button></div>${lineChart(wts, { target: p.targetWeight })}
-      ${S.weights.length >= 2 ? `<p class="fine">Başlangıçtan bu yana: ${fmt(p.weight - S.weights[0].kg, 1)} kg</p>` : ''}</div>`;
+    <div class="card"><div class="row between"><h3>Kilo</h3><button class="btn sm ghost" id="h-w">${I.plus} Kilo ekle</button></div>
+      ${lineChart(wts, { target: p.targetWeight, avg: true })}
+      ${S.weights.length >= 2 ? `<div class="legend"><span class="lw">Tartı</span><span class="la">7 günlük ortalama</span></div><p class="fine">Başlangıçtan bu yana: ${fmt(p.weight - S.weights[0].kg, 1)} kg · Günlük dalgalanma yerine ortalama çizgiye bak.</p>` : ''}
+      <details class="wlist"><summary>Kayıtlar (${S.weights.length})</summary>
+        ${[...S.weights].reverse().slice(0, 60).map((w, i, arr) => { const prev = arr[i + 1]; const d = prev ? w.kg - prev.kg : null; return `<div class="ml-row"><span class="grow">${prettyDate(w.date)}</span><b>${fmt(w.kg, 1)} kg</b><small class="dlt ${d > 0 ? 'up' : d < 0 ? 'dn' : ''}">${d == null ? '' : (d > 0 ? '+' : '') + fmt(d, 1)}</small><button class="icon-btn sm" data-we="${w.date}">${I.edit}</button><button class="icon-btn sm" data-wx="${w.date}">${I.trash}</button></div>`; }).join('')}
+      </details></div>
+    <div class="card"><div class="row between"><h3>Vücut ölçüleri</h3><button class="btn sm ghost" id="h-m">${I.plus} Ölçü ekle</button></div>
+      ${ms.length ? `<div class="chips-x mt">${MEASURES.map(([k, l]) => `<button class="chip ${k === mKey ? 'on' : ''}" data-mk="${k}">${l}</button>`).join('')}</div>
+        ${mPts.length ? lineChart(mPts) : '<div class="empty sm">Bu ölçü için kayıt yok.</div>'}
+        <div class="kvs">${MEASURES.filter(([k]) => lastM[k] != null).map(([k, l, u]) => { const f = ms.find(m => m[k] != null); const df = f && f !== lastM ? lastM[k] - f[k] : null; return `<div><span>${l}</span><b>${fmt(lastM[k], 1)} ${u}${df ? ` <small class="dlt ${df > 0 ? 'up' : 'dn'}">${df > 0 ? '+' : ''}${fmt(df, 1)}</small>` : ''}</b></div>`; }).join('')}</div>
+        <p class="fine">Son ölçüm: ${prettyDate(lastM.date)}${firstM !== lastM ? ` · değişim ilk ölçüme göre (${prettyDate(firstM.date)})` : ''}</p>`
+      : '<p class="muted">Bel, kalça, göğüs, kol, uyluk, boyun ve vücut yağ oranını kaydedip değişimini izleyebilirsin.</p>'}</div>
+    <div class="card"><h3>Su <small class="muted">(son 7 gün, L)</small></h3>${barChart(wDays.map(k => ({ label: ['Pz', 'Pt', 'Sa', 'Ça', 'Pe', 'Cu', 'Ct'][parseKey(k).getDay()], value: (S.water[k] || 0) / 1000 })), { target: waterGoal() / 1000, color: 'var(--water)', height: 140 })}</div>`;
+  $('#h-m').onclick = () => measureSheet();
+  $$('[data-mk]').forEach(b => b.onclick = () => { st.mKey = b.dataset.mk; renderHistory(); });
+  $$('[data-we]').forEach(b => b.onclick = () => weightSheet(b.dataset.we));
+  $$('[data-wx]').forEach(b => b.onclick = async () => {
+    if (S.weights.length <= 1) { toast('Son kilo kaydı silinemez', 'err'); return; }
+    if (!await confirmSheet('Kilo kaydı silinsin mi?', prettyDate(b.dataset.wx), 'Sil')) return;
+    await deleteWeight(b.dataset.wx); await syncProfileWeight(); renderHistory();
+  });
   $$('[data-r]').forEach(b => b.onclick = () => { st.histRange = +b.dataset.r; renderHistory(); });
-  $('#h-w').onclick = weightSheet;
+  $('#h-w').onclick = () => weightSheet();
 }
 function weekly(sums) {
   const out = [];
@@ -1039,14 +1189,29 @@ async function renderProfile() {
         <button class="icon-btn sm" data-mr="${i}">${I.edit}</button><button class="icon-btn sm" data-mx="${i}">${I.trash}</button></div>`).join('')}</div></div>
     <div class="card"><div class="row between"><h3>Tariflerim</h3><button class="btn sm ghost" id="r-add">${I.plus} Yeni</button></div>
       ${S.recipes.length ? S.recipes.map(r => `<div class="ml-row"><span class="grow">${esc(r.name)} <small class="muted">${fmt(r.per100.kcal)} kcal/100 g</small></span><button class="icon-btn sm" data-re="${r.id}">${I.edit}</button><button class="icon-btn sm" data-rx="${r.id}">${I.trash}</button></div>`).join('') : '<p class="muted">Kendi tariflerini oluştur; malzemelerden besin değeri otomatik hesaplanır.</p>'}</div>
-    <div class="card" id="ai-card"><h3>Yapay zekâ bağlantısı <small class="muted">(isteğe bağlı)</small></h3>
-      <p class="muted">Asistan sohbeti, yemek fotoğrafı analizi ve ambalajdan tanıma için Google Gemini API'nin ücretsiz katmanını kendi anahtarınla kullanabilirsin. Anahtar sadece bu cihazda saklanır.</p>
-      <div class="warn info">${I.info}<span>Açıkken yazdığın sorular ve çektiğin fotoğraflar Google'a gönderilir. Google, ücretsiz katmanda gönderilen içeriği ürünlerini geliştirmek için kullanabilir. Kişisel bilgi içeren fotoğraf gönderme.</span></div>
-      <label class="check"><input type="checkbox" id="ai-on" ${S.settings.aiEnabled ? 'checked' : ''}><span>Yapay zekâ bağlantısını kullan</span></label>
-      <label class="fld"><span>Gemini API anahtarı</span><input class="input" id="ai-key" type="password" autocomplete="off" value="${esc(S.settings.aiKey)}" placeholder="AIza…"></label>
-      <label class="fld"><span>Model</span><input class="input" id="ai-model" value="${esc(S.settings.aiModel)}"></label>
-      <p class="fine">Anahtarı aistudio.google.com adresinden ücretsiz alabilirsin (Google hesabı gerekir). Model adı değişirse buradan güncelleyebilirsin.</p>
+    <div class="card"><h3>Görünüm</h3>
+      <div class="seg mt" id="theme-seg">${[['system', 'Sistem'], ['light', 'Açık'], ['dark', 'Koyu']].map(([k, l]) => `<button data-th="${k}" class="${S.settings.theme === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+    <div class="card"><h3>Su takibi</h3>
+      <div class="row gap"><label class="fld grow"><span>Günlük hedef</span><div class="numwrap sm"><input class="input" id="wg" inputmode="decimal" value="${S.settings.waterGoal || ''}" placeholder="${defaultWaterGoal(p.weight)}"><span>ml</span></div></label>
+        <label class="fld grow"><span>Bardak</span><select class="input" id="gl">${[200, 250, 300, 330, 500].map(v => `<option value="${v}" ${+S.settings.glass === v ? 'selected' : ''}>${v} ml</option>`).join('')}</select></label></div>
+      <p class="fine">Boş bırakırsan kilona göre otomatik hesaplanır (~33 ml/kg).</p></div>
+    <div class="card"><h3>Kilo takibi</h3>
+      <div class="seg mt" id="wf-seg">${[['gunluk', 'Her gün'], ['haftalik', 'Haftada bir'], ['serbest', 'Serbest']].map(([k, l]) => `<button data-wf="${k}" class="${S.settings.weighFreq === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+      ${S.settings.weighFreq === 'haftalik' ? `<label class="fld"><span>Tartı günü</span><select class="input" id="wd">${['Pazar', 'Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi'].map((d, i) => `<option value="${i}" ${+S.settings.weighDay === i ? 'selected' : ''}>${d}</option>`).join('')}</select></label>` : ''}
+      <p class="fine">Tartılma günü geldiğinde ana ekranda hatırlatma kartı çıkar. Her kayıttan sonra değişimin yorumlanır (ör. bir günde ani artış büyük ihtimalle su/ödemdir).</p></div>
+    <div class="card"><h3>Ürün arama</h3>
+      <div class="seg mt" id="sc-seg"><button data-sc="world" class="${S.settings.searchScope !== 'tr' ? 'on' : ''}">Tüm dünya (Türkiye önce)</button><button data-sc="tr" class="${S.settings.searchScope === 'tr' ? 'on' : ''}">Sadece Türkiye</button></div></div>
+    <div class="card" id="ai-card"><h3>Yapay zekâ</h3>
+      <p class="muted">Asistan, yemek fotoğrafı analizi ve ambalajdan tanıma bu bağlantıyı kullanır.</p>
+      <div class="radios">${PROVIDERS.map(pr => `<label class="radio ${provider() === pr.id ? 'on' : ''}"><input type="radio" name="aip" value="${pr.id}" ${provider() === pr.id ? 'checked' : ''}><div><b>${pr.label}</b><small>${pr.desc}</small></div></label>`).join('')}</div>
+      <div id="gem-f" ${provider() === 'gemini' ? '' : 'hidden'}>
+        <label class="fld"><span>Gemini API anahtarı</span><input class="input" id="ai-key" type="password" autocomplete="off" value="${esc(S.settings.aiKey)}" placeholder="AIza…"></label>
+        <label class="fld"><span>Model</span><input class="input" id="ai-model" value="${esc(S.settings.aiModel)}"></label></div>
+      <div class="warn info">${I.info}<span>Bunların hiçbiri OpenAI'ın resmî ücretsiz ChatGPT'si değildir; OpenAI'ın anahtarsız ücretsiz bir bağlantısı yoktur. Açıkken sorduğun sorular ve çektiğin yemek/ambalaj fotoğrafları seçtiğin servise gönderilir. Kişisel bilgi içeren fotoğraf gönderme.</span></div>
       <div class="row gap"><button class="btn grow" id="ai-save">Kaydet</button><button class="btn ghost grow" id="ai-test">Bağlantıyı test et</button></div></div>
+    <div class="card"><h3>Telefona yükle</h3>
+      ${isStandalone() ? '<p class="muted">NUTRIX şu an uygulama olarak çalışıyor ✓</p>' : `${installEvt ? `<button class="btn big" id="inst">${I.download} Uygulamayı yükle</button>` : ''}
+      <p class="muted"><b>iPhone:</b> Safari › Paylaş › Ana Ekrana Ekle.<br><b>Android:</b> Chrome › ⋮ menü › Uygulamayı yükle (veya Ana ekrana ekle).</p>`}</div>
     <div class="card"><h3>Veriler</h3>
       <p class="muted">Bütün kayıtlar sadece bu cihazda tutulur. ${persisted ? 'Kalıcı depolama izni verildi.' : 'Uygulamayı ana ekrana ekleyerek kullan; Safari sekmesindeki veriler iOS tarafından silinebilir.'} ${est ? `Kullanılan alan: ${fmt((est.usage || 0) / 1048576, 1)} MB.` : ''}</p>
       <div class="warn info">${I.info}<span>Safari'de ve ana ekran uygulamasında veriler ayrı tutulur. Düzenli yedek almanı öneririz.</span></div>
@@ -1073,14 +1238,28 @@ async function renderProfile() {
   $('#r-add').onclick = () => recipeEditor();
   $$('[data-re]').forEach(b => b.onclick = () => recipeEditor(S.recipes.find(r => r.id === b.dataset.re)));
   $$('[data-rx]').forEach(b => b.onclick = async () => { if (await confirmSheet('Tarif silinsin mi?', 'Geçmiş kayıtlar etkilenmez.', 'Sil')) { S.recipes = S.recipes.filter(r => r.id !== b.dataset.rx); await save('recipes'); renderProfile(); } });
-  const saveAi = async () => { S.settings.aiEnabled = $('#ai-on').checked; S.settings.aiKey = $('#ai-key').value.trim(); S.settings.aiModel = $('#ai-model').value.trim() || 'gemini-2.5-flash'; await save('settings'); };
+  const saveSettings = async () => { await save('settings'); };
+  $$('[data-th]').forEach(b => b.onclick = async () => { S.settings.theme = b.dataset.th; await saveSettings(); applyTheme(); $$('[data-th]').forEach(x => x.classList.toggle('on', x === b)); });
+  $$('[data-wf]').forEach(b => b.onclick = async () => { S.settings.weighFreq = b.dataset.wf; await saveSettings(); renderProfile(); });
+  $('#wd')?.addEventListener('change', async e => { S.settings.weighDay = +e.target.value; await saveSettings(); });
+  $$('[data-sc]').forEach(b => b.onclick = async () => { S.settings.searchScope = b.dataset.sc; await saveSettings(); $$('[data-sc]').forEach(x => x.classList.toggle('on', x === b)); toast('Arama kapsamı güncellendi', 'info'); });
+  $('#wg').onchange = async e => { const v = parseNum(e.target.value); S.settings.waterGoal = v >= 500 && v <= 8000 ? v : null; await saveSettings(); };
+  $('#gl').onchange = async e => { S.settings.glass = +e.target.value; await saveSettings(); };
+  $$('input[name=aip]').forEach(r => r.onchange = () => { $$('.radio').forEach(l => l.classList.toggle('on', l.contains(r) && r.checked)); $('#gem-f').hidden = r.value !== 'gemini'; });
+  const saveAi = async () => {
+    S.settings.aiProvider = $('input[name=aip]:checked')?.value || 'pollinations';
+    S.settings.aiKey = $('#ai-key').value.trim(); S.settings.aiModel = $('#ai-model').value.trim() || 'gemini-2.5-flash';
+    S.settings.aiEnabled = S.settings.aiProvider === 'gemini';
+    await saveSettings();
+  };
   $('#ai-save').onclick = async () => { await saveAi(); toast('Kaydedildi'); };
   $('#ai-test').onclick = async () => {
     await saveAi();
-    if (!aiReady()) { toast('Önce anahtarı gir ve bağlantıyı aç', 'err'); return; }
+    if (!aiReady()) { toast(provider() === 'off' ? 'Yapay zekâ kapalı' : 'Önce Gemini anahtarını gir', 'err'); return; }
     const b = busy('Bağlantı test ediliyor…');
     try { await testAi(); b.close(); toast('Bağlantı çalışıyor'); } catch (e) { b.close(); toast(e.message, 'err'); }
   };
+  $('#inst')?.addEventListener('click', async () => { installEvt.prompt(); try { await installEvt.userChoice; } catch {} installEvt = null; renderProfile(); });
   $('#bk-exp').onclick = doExport;
   $('#bk-imp').onclick = doImport;
   $('#bk-cache').onclick = async () => { await cache.clear(); toast('Önbellek temizlendi'); };
@@ -1161,6 +1340,19 @@ function doImport() {
   inp.click();
 }
 
+// ---------------------------------------------------------------- tema ve kurulum
+let installEvt = null;
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; });
+function isStandalone() { return window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true; }
+const darkMq = window.matchMedia('(prefers-color-scheme: dark)');
+function applyTheme() {
+  const t = S.settings.theme || 'system';
+  const dark = t === 'dark' || (t === 'system' && darkMq.matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', dark ? '#121814' : '#F5F1E8');
+}
+darkMq.addEventListener?.('change', applyTheme);
+
 // ---------------------------------------------------------------- başlatma
 function initTabbar() {
   $('#tabbar').innerHTML = [['home', I.home, 'Bugün'], ['add', I.plus, 'Ekle'], ['chat', I.chat, 'Asistan'], ['history', I.chart, 'Geçmiş'], ['profile', I.user, 'Profil']]
@@ -1201,7 +1393,7 @@ function initNet() {
 
 async function boot() {
   initTabbar(); initNet(); initSW();
-  try { await loadAll(); }
+  try { await loadAll(); applyTheme(); }
   catch (e) { view().innerHTML = `<div class="empty err">Veriler yüklenemedi: ${esc(e.message)}. Özel tarama modunda olabilirsin.</div>`; return; }
   if (!S.profile) { renderOnboarding(); return; }
   recompute();

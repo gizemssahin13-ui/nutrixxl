@@ -1,9 +1,9 @@
 // Open Food Facts (ücretsiz, açık veri tabanı) istemcisi
 // - Metin araması: search-a-licious (search.openfoodfacts.org); başarısız olursa klasik /cgi/search.pl
 // - Barkod: /api/v2/product/{kod}
-// - Sonuçlar Türkiye'de satılan ürünlerle sınırlandırılır (countries_tags = en:turkey)
+// - Varsayılan: tüm dünya, Türkiye ürünleri üstte. Ayarlardan 'sadece Türkiye' seçilebilir.
 // - OFF arama limiti IP başına ~10 istek/dk: istekler önbelleğe alınır, eski istekler iptal edilir ve hız sınırlanır.
-import { cache } from './store.js';
+import { cache, S } from './store.js';
 import { norm, parseNum, matchScore, tokens } from './text.js';
 import { BRANDS_TR } from './foods-tr.js';
 
@@ -97,13 +97,15 @@ export function brandMatch(q) {
 function rank(list, q) {
   const qt = tokens(q);
   return list
-    .map(p => ({ p, s: matchScore(qt, `${p.brand} ${p.name}`) + (p.hasNutrition ? 6 : 0) + (p.image ? 2 : 0) + (p.tr ? 1 : 0) }))
+    .map(p => ({ p, s: matchScore(qt, `${p.brand} ${p.name}`) + (p.hasNutrition ? 6 : 0) + (p.image ? 2 : 0) + (p.tr ? 5 : 0) }))
     .sort((a, b) => b.s - a.s)
     .map(x => x.p);
 }
 
+const trOnly = () => S.settings.searchScope === 'tr';
+
 async function searchSal(q, page, signal, onWait) {
-  const query = `${q} AND countries_tags:"en:turkey"`;
+  const query = trOnly() ? `${q} AND countries_tags:"en:turkey"` : q;
   const url = `https://search.openfoodfacts.org/search?q=${encodeURIComponent(query)}&page=${page}&page_size=24&langs=tr,en&fields=${FIELDS}`;
   const j = await limitedFetch(limSal, url, signal, onWait);
   const hits = j.hits || j.products || [];
@@ -114,9 +116,9 @@ async function searchCgi(q, page, signal, onWait) {
   const brand = brandMatch(q);
   let url;
   if (brand) {
-    url = `https://world.openfoodfacts.org/api/v2/search?brands_tags=${encodeURIComponent(brandSlug(brand))}&countries_tags_en=turkey&page=${page}&page_size=24&sort_by=unique_scans_n&fields=${FIELDS}`;
+    url = `https://world.openfoodfacts.org/api/v2/search?brands_tags=${encodeURIComponent(brandSlug(brand))}${trOnly() ? '&countries_tags_en=turkey' : ''}&page=${page}&page_size=24&sort_by=unique_scans_n&fields=${FIELDS}`;
   } else {
-    url = `https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(q)}&search_simple=1&action=process&json=1&page=${page}&page_size=24&tagtype_0=countries&tag_contains_0=contains&tag_0=turkey&sort_by=unique_scans_n&fields=${FIELDS}`;
+    url = `https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(q)}&search_simple=1&action=process&json=1&page=${page}&page_size=24${trOnly() ? '&tagtype_0=countries&tag_contains_0=contains&tag_0=turkey' : ''}&sort_by=unique_scans_n&fields=${FIELDS}`;
   }
   const j = await limitedFetch(limCgi, url, signal, onWait);
   return { items: j.products || [], total: j.count ?? 0 };
@@ -128,7 +130,7 @@ async function searchCgi(q, page, signal, onWait) {
 export async function searchProducts(q, { page = 1, signal, onWait } = {}) {
   const nq = norm(q);
   if (nq.length < 2) return { items: [], total: 0, hasMore: false };
-  const key = `s:${nq}:${page}`;
+  const key = `s:${S.settings.searchScope}:${nq}:${page}`;
   const cached = await cache.get(key, SEARCH_TTL);
   if (cached) return { ...cached, cached: true };
   if (!navigator.onLine) throw Object.assign(new Error('offline'), { code: 'offline' });
@@ -151,7 +153,7 @@ export async function searchProducts(q, { page = 1, signal, onWait } = {}) {
     try { res = await searchCgi(q, page, signal, onWait); source = 'cgi'; }
     catch (e) { if (e.name === 'AbortError') throw e; if (!res) throw e; }
   }
-  let items = res.items.map(normalizeProduct).filter(p => p.name && p.tr !== false);
+  let items = res.items.map(normalizeProduct).filter(p => p.name && (!trOnly() || p.tr !== false));
   const seen = new Set();
   items = items.filter(p => !seen.has(p.code) && seen.add(p.code));
   items = rank(items, q);

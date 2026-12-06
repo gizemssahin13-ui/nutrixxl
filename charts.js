@@ -40,11 +40,11 @@ export function stackedMacro(data, { height = 170 } = {}) {
   return `<svg class="chart" viewBox="0 0 ${W} ${H}">${ticks}${out}</svg>`;
 }
 
-export function lineChart(points, { target = null, height = 180 } = {}) {
+export function lineChart(points, { target = null, height = 180, avg = false } = {}) {
   // points: [{label, value}]
   if (!points.length) return '<div class="empty">Henüz kilo kaydı yok.</div>';
   const W = 340, H = height, pl = 34, pb = 22, pt = 12, pr = 8;
-  const vals = points.map(p => p.value).concat(target ? [target] : []);
+  const vals = points.map(p => p.value).concat(target ? [target] : []).concat(avg ? points.map(p => p.avg).filter(v => v != null) : []);
   let mn = Math.min(...vals), mx = Math.max(...vals);
   if (mx - mn < 2) { mn -= 1; mx += 1; }
   const pad = (mx - mn) * 0.12; mn -= pad; mx += pad;
@@ -57,5 +57,6 @@ export function lineChart(points, { target = null, height = 180 } = {}) {
   const labels = points.map((p, i) => (i % every === 0 || i === points.length - 1) ? `<text x="${x(i)}" y="${H - 6}" text-anchor="middle" class="ax">${p.label}</text>` : '').join('');
   const ticks = [mn + pad, (mn + mx) / 2, mx - pad].map(v => `<text x="${pl - 6}" y="${y(v) + 3}" text-anchor="end" class="ax">${fmt(v, 1)}</text><line x1="${pl}" x2="${W - pr}" y1="${y(v)}" y2="${y(v)}" class="grid"/>`).join('');
   const tl = target ? `<line x1="${pl}" x2="${W - pr}" y1="${y(target)}" y2="${y(target)}" class="target"/><text x="${W - pr}" y="${y(target) - 4}" text-anchor="end" class="ax tgt">hedef ${fmt(target, 1)}</text>` : '';
-  return `<svg class="chart" viewBox="0 0 ${W} ${H}">${ticks}<path d="${area}" class="area"/><path d="${path}" class="line"/>${dots}${labels}${tl}</svg>`;
+  const avgPath = avg && points.length > 1 ? `<path d="${points.map((p, i) => `${i ? 'L' : 'M'}${x(i)},${y(p.avg)}`).join(' ')}" class="avgline"/>` : '';
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}">${ticks}<path d="${area}" class="area"/><path d="${path}" class="line ${avg ? 'thin' : ''}"/>${avgPath}${dots}${labels}${tl}</svg>`;
 }

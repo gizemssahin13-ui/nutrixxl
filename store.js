@@ -69,7 +69,18 @@ export const DEFAULT_MEALS = ['Kahvaltı', 'Öğle yemeği', 'Akşam yemeği', '
 export const S = {
   profile: null,     // {name, age, sex, height, weight, targetWeight, targetDate, activity, exercise, goal}
   meals: [],         // [{id, name}]
-  settings: { aiKey: '', aiModel: 'gemini-2.5-flash', aiEnabled: false },
+  settings: {
+    aiKey: '', aiModel: 'gemini-2.5-flash', aiEnabled: false, aiProvider: undefined,
+    theme: 'system',            // system | light | dark
+    waterGoal: null,            // ml; null → kiloya göre otomatik
+    glass: 250,                 // ml
+    weighFreq: 'serbest',       // gunluk | haftalik | serbest
+    weighDay: 1,                // haftalık tartı günü (0=Pazar)
+    searchScope: 'world',       // world (Türkiye öncelikli, tüm dünya) | tr (sadece Türkiye)
+  },
+  water: {},         // dateKey → ml
+  measures: [],      // [{date, waist, hip, chest, arm, thigh, neck, fat}]
+  savedMeals: [],    // [{id, name, items:[{food, amount, unit}]}]
   weights: [],       // [{date, kg}]
   favorites: {},     // foodKey → food
   recents: [],       // [food] (en yeni başta)
@@ -83,10 +94,12 @@ export async function loadAll() {
   try { if (navigator.storage?.persist) await navigator.storage.persist(); } catch {}
   const all = await kv.all();
   await migrate(all);
-  for (const k of ['profile', 'meals', 'weights', 'favorites', 'recents', 'freq', 'recipes', 'customFoods']) {
+  for (const k of ['profile', 'meals', 'weights', 'favorites', 'recents', 'freq', 'recipes', 'customFoods', 'water', 'measures', 'savedMeals']) {
     if (all[k] !== undefined) S[k] = all[k];
   }
   if (all.settings) S.settings = { ...S.settings, ...all.settings };
+  // v1.0 → v1.1: yapay zekâ sağlayıcısı seçimi
+  if (!S.settings.aiProvider) S.settings.aiProvider = (S.settings.aiEnabled && S.settings.aiKey) ? 'gemini' : 'pollinations';
   if (!S.meals?.length) S.meals = DEFAULT_MEALS.map(name => ({ id: uid(), name }));
   return S;
 }
@@ -166,5 +179,10 @@ export function latestWeight() {
 
 export function logWeight(kg, date = todayKey()) {
   S.weights = [...S.weights.filter(w => w.date !== date), { date, kg }].sort((a, b) => a.date.localeCompare(b.date));
+  return save('weights');
+}
+
+export function deleteWeight(date) {
+  S.weights = S.weights.filter(w => w.date !== date);
   return save('weights');
 }

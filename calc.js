@@ -175,3 +175,54 @@ export function sumEntries(entries) {
   for (const e of entries) for (const k in t) t[k] += e.n?.[k] || 0;
   return t;
 }
+
+// ---------------------------------------------------------------- kilo yorumları
+const fmt1 = v => (Math.round(v * 10) / 10).toLocaleString('tr-TR');
+
+/** Son girilen kiloyu önceki kayıtlarla karşılaştırıp yorum üretir. weights: [{date, kg}] tarih sıralı */
+export function weightInsights(weights, date, profile, plan) {
+  const out = [];
+  const list = [...weights].sort((a, b) => a.date.localeCompare(b.date));
+  const i = list.findIndex(w => w.date === date);
+  if (i < 0) return out;
+  const cur = list[i], prev = list[i - 1];
+  if (!prev) { out.push({ level: 'info', text: 'İlk kilo kaydın alındı. Birkaç kayıttan sonra eğilimini göstereceğim.' }); return out; }
+  const days = Math.max(1, daysBetween(prev.date, cur.date));
+  const diff = cur.kg - prev.kg;
+  const perDay = diff / days;
+  const sign = diff > 0 ? '+' : '';
+  if (Math.abs(diff) < 0.05) out.push({ level: 'info', text: `Önceki kayda göre değişim yok (${days} gün).` });
+  else if (days <= 3 && (Math.abs(diff) >= 0.8 || Math.abs(perDay) >= 0.5)) {
+    const kcal = Math.round(Math.abs(diff) * KCAL_PER_KG);
+    if (diff > 0) out.push({ level: 'warn', text: `${days} günde ${sign}${fmt1(diff)} kg. Bu kadar kısa sürede bu kadar yağ almak için yaklaşık ${kcal.toLocaleString('tr-TR')} kcal fazladan yemek gerekirdi (1 kg yağ ≈ 7700 kcal). Artışın büyük kısmı büyük ihtimalle su/ödem: tuzlu veya karbonhidratı bol yemek, hormonal döngü, kabızlık, yoğun antrenman sonrası kas onarımı, az uyku veya az su içmek buna yol açabilir. Birkaç gün içinde genelde geri iner; tek güne değil haftalık ortalamaya bak.` });
+    else out.push({ level: 'warn', text: `${days} günde ${fmt1(diff)} kg. Bu kadar hızlı düşüşün çoğu yağ değil su kaybıdır (az tuz/karbonhidrat, terleme, sıvı kaybı). Kalıcı olmayabilir; haftalık ortalamaya bak.` });
+  } else if (days <= 3) {
+    out.push({ level: 'info', text: `Önceki kayda göre ${sign}${fmt1(diff)} kg (${days} gün). Günlük ±0,5–1 kg dalgalanma normaldir.` });
+  } else {
+    const weekly = perDay * 7;
+    out.push({ level: 'info', text: `${days} günde ${sign}${fmt1(diff)} kg (haftalık ~${weekly > 0 ? '+' : ''}${fmt1(weekly)} kg).` });
+  }
+  // Haftalık ortalama karşılaştırması (son 7 gün vs önceki 7 gün)
+  const avgIn = (from, to) => { const xs = list.filter(w => w.date > from && w.date <= to).map(w => w.kg); return xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null; };
+  const a1 = avgIn(addDays(cur.date, -7), cur.date), a0 = avgIn(addDays(cur.date, -14), addDays(cur.date, -7));
+  if (a1 != null && a0 != null) {
+    const wk = a1 - a0;
+    out.push({ level: 'info', text: `Haftalık ortalaman: ${fmt1(a1)} kg (önceki hafta ${fmt1(a0)} kg, ${wk > 0 ? '+' : ''}${fmt1(wk)} kg).` });
+    if (wk < 0 && Math.abs(wk) > cur.kg * 0.012) out.push({ level: 'warn', text: 'Ortalama kaybın haftada vücut ağırlığının %1\'inden fazla. Sürekli böyle giderse kas kaybı ve yorgunluk riski artar; kalori hedefinin altına çok inmemeye dikkat et.' });
+    if (plan && plan.effectiveGoal === 'ver' && wk > 0.3) out.push({ level: 'info', text: 'Bu hafta ortalaman yükselmiş. Tek bir hafta normal olabilir; kayıtlarının eksiksiz olup olmadığına ve hafta sonu öğünlerine göz at.' });
+  }
+  return out;
+}
+
+/** 7 günlük hareketli ortalama: [{date, kg, avg}] */
+export function movingAverage(weights, window = 7) {
+  const list = [...weights].sort((a, b) => a.date.localeCompare(b.date));
+  return list.map(w => {
+    const xs = list.filter(x => x.date <= w.date && x.date > addDays(w.date, -window)).map(x => x.kg);
+    return { ...w, avg: xs.reduce((a, b) => a + b, 0) / xs.length };
+  });
+}
+
+export function defaultWaterGoal(weight) {
+  return Math.max(1500, Math.min(4000, Math.round((weight * 33) / 250) * 250));
+}
