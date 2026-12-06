@@ -50,7 +50,7 @@ export async function startScanner(videoEl, onCode, onStatus) {
   let reader = null, Z = null;
   if (!native) {
     onStatus?.('Tarayıcı hazırlanıyor…');
-    await loadScript(abs('vendor/zxing/zxing.min.js'));
+    await loadScript(abs('zxing.min.js'));
     Z = window.ZXing;
     const hints = new Map();
     hints.set(Z.DecodeHintType.POSSIBLE_FORMATS, [Z.BarcodeFormat.EAN_13, Z.BarcodeFormat.EAN_8, Z.BarcodeFormat.UPC_A, Z.BarcodeFormat.UPC_E, Z.BarcodeFormat.CODE_128]);
@@ -164,11 +164,11 @@ export async function ocr(canvas, { mode = 'block', onProgress } = {}) {
   progressCb = onProgress;
   if (!workerP) {
     workerP = (async () => {
-      await loadScript(abs('vendor/tesseract/tesseract.min.js'));
+      await loadScript(abs('tesseract.min.js'));
       const w = await window.Tesseract.createWorker('tur', 1, {
-        workerPath: abs('vendor/tesseract/worker.min.js'),
-        corePath: abs('vendor/tesseract/core/'),
-        langPath: abs('vendor/tesseract/lang'),
+        workerPath: abs('worker.min.js'),
+        corePath: abs('./'),
+        langPath: abs('./').replace(/\/$/, ''),
         gzip: true,
         logger: m => { if (m.status && typeof m.progress === 'number') progressCb?.(m.status, m.progress); },
       });
