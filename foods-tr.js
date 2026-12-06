@@ -1,0 +1,178 @@
+// NUTRIX yerel besin listesi — 100 g (sıvılarda 100 ml) başına değerler.
+// Kaynak: Temel gıdalarda USDA FoodData Central (SR Legacy) değerlerine yakın genel referanslar.
+// "est: true" işaretli Türk yemekleri tarif, yağ miktarı ve porsiyona göre çok değişir;
+// bunlar ev tarifi ortalamasına dayalı TAHMİNİ değerlerdir ve uygulamada öyle etiketlenir.
+// Alanlar: k=kcal, p=protein, c=karbonhidrat, f=yağ, fi=lif, s=şeker (g)
+
+const U = {
+  ykas: ['yemek kaşığı', 15], tkas: ['tatlı kaşığı', 7], ckas: ['çay kaşığı', 4],
+  kase: ['kase', 250], tabak: ['tabak', 300], bardak: ['su bardağı', 200], cbardak: ['çay bardağı', 100],
+};
+
+function F(name, k, p, c, f, o = {}) {
+  return {
+    id: 'tr:' + name.toLowerCase().replace(/[^a-z0-9çğıöşü]+/g, '-'),
+    name, cat: o.cat || 'temel', est: !!o.est,
+    base: o.ml ? 'ml' : 'g',
+    per100: { kcal: k, protein: p, carbs: c, fat: f, fiber: o.fi ?? null, sugar: o.s ?? null, salt: null },
+    units: (o.u || []).map(x => Array.isArray(x) ? { name: x[0], g: x[1] } : x),
+    alias: o.a || '', def: !!o.d,
+  };
+}
+
+export const LOCAL_FOODS = [
+  // Et, tavuk, balık, yumurta
+  F('Tavuk göğsü (ızgara/pişmiş)', 165, 31, 0, 3.6, { d: 1, u: [['porsiyon', 150]], a: 'tavuk fileto pilic gogus izgara tavuk' }),
+  F('Tavuk göğsü (çiğ)', 120, 22.5, 0, 2.6, { a: 'tavuk fileto' }),
+  F('Tavuk but (derisiz, pişmiş)', 209, 26, 0, 10.9, { u: [['adet', 110]], a: 'pirzola baget tavuk' }),
+  F('Dana kıyma (%20 yağlı, çiğ)', 254, 17.2, 0, 20, { a: 'kiyma' }),
+  F('Dana kıyma (pişmiş)', 270, 25.5, 0, 18, { a: 'kiyma' }),
+  F('Dana eti (yağsız, pişmiş)', 200, 29, 0, 9, { d: 1, u: [['porsiyon', 150]], a: 'biftek antrikot kirmizi et' }),
+  F('Kuzu eti (pişmiş)', 294, 25, 0, 21, { u: [['porsiyon', 150]], a: 'kuzu pirzola' }),
+  F('Somon (pişmiş)', 206, 22, 0, 12, { d: 1, u: [['porsiyon', 150]], a: 'balik' }),
+  F('Levrek (pişmiş)', 124, 23.6, 0, 2.6, { u: [['porsiyon', 200]], a: 'balik cipura' }),
+  F('Hamsi (çiğ)', 131, 20.4, 0, 4.8, { a: 'balik' }),
+  F('Ton balığı (suda, süzülmüş)', 116, 25.5, 0, 0.8, { u: [['kutu', 120]], a: 'ton konserve' }),
+  F('Ton balığı (yağlı, süzülmüş)', 198, 29, 0, 8, { u: [['kutu', 120]], a: 'ton konserve' }),
+  F('Yumurta (haşlanmış)', 155, 12.6, 1.1, 10.6, { d: 1, u: [['adet', 50]], a: 'yumurta haslama' }),
+  F('Yumurta (çiğ, bütün)', 143, 12.6, 0.7, 9.5, { u: [['adet', 50]] }),
+  F('Yumurta beyazı', 52, 10.9, 0.7, 0.2, { u: [['adet', 33]], a: 'yumurta aki' }),
+  F('Sucuk', 430, 18, 2, 39, { est: true, u: [['dilim', 10]] }),
+  F('Pastırma', 250, 30, 1, 13, { est: true, u: [['dilim', 10]] }),
+
+  // Süt ürünleri
+  F('Süt (tam yağlı)', 61, 3.2, 4.8, 3.3, { d: 1, ml: 1, s: 4.8, u: [U.bardak, U.cbardak], a: 'sut' }),
+  F('Süt (yarım yağlı)', 46, 3.3, 4.8, 1.5, { ml: 1, s: 4.8, u: [U.bardak], a: 'sut' }),
+  F('Yoğurt (tam yağlı)', 61, 3.5, 4.7, 3.3, { d: 1, s: 4.7, u: [U.kase, U.ykas], a: 'yogurt' }),
+  F('Süzme yoğurt', 97, 9, 4, 5, { u: [U.ykas, ['kase', 150]], a: 'yogurt' }),
+  F('Ayran', 36, 1.7, 2.5, 2, { ml: 1, est: true, u: [['kutu', 200], ['büyük', 300]] }),
+  F('Beyaz peynir (tam yağlı)', 264, 14.2, 4.1, 21.3, { d: 1, u: [['dilim', 30], ['kibrit kutusu', 30]], a: 'peynir feta' }),
+  F('Kaşar peyniri', 370, 26, 2, 29, { est: true, u: [['dilim', 20]], a: 'peynir kasar' }),
+  F('Lor peyniri', 90, 12, 3, 3, { est: true, u: [U.ykas], a: 'peynir lor' }),
+  F('Tereyağı', 717, 0.9, 0.1, 81, { u: [U.ykas, U.tkas, U.ckas], a: 'tereyag' }),
+
+  // Tahıllar, baklagiller
+  F('Pirinç pilavı', 170, 3, 30, 4, { d: 1, est: true, u: [['porsiyon', 180], U.ykas], a: 'pilav pirinc' }),
+  F('Pirinç (haşlanmış, sade)', 130, 2.7, 28, 0.3, { u: [['porsiyon', 180], U.ykas], a: 'pilav' }),
+  F('Bulgur pilavı', 150, 4, 26, 3.5, { est: true, fi: 4.5, u: [['porsiyon', 180], U.ykas], a: 'pilav bulgur' }),
+  F('Bulgur (haşlanmış, sade)', 83, 3.1, 18.6, 0.2, { fi: 4.5, u: [['porsiyon', 180]] }),
+  F('Makarna (haşlanmış)', 158, 5.8, 31, 0.9, { fi: 1.8, u: [['porsiyon', 200], ['tabak', 250]], a: 'spagetti eriste' }),
+  F('Ekmek (beyaz)', 265, 9, 49, 3.2, { d: 1, fi: 2.7, u: [['dilim', 30], ['çeyrek ekmek', 50]], a: 'ekmek somun' }),
+  F('Tam buğday ekmeği', 247, 13, 41, 3.4, { fi: 7, u: [['dilim', 30]], a: 'ekmek tam bugday' }),
+  F('Simit', 290, 9, 54, 4, { est: true, u: [['adet', 100]] }),
+  F('Lavaş', 275, 9, 55, 1.5, { est: true, u: [['adet', 60]], a: 'durum ekmegi tortilla' }),
+  F('Yulaf ezmesi', 379, 13.2, 67.7, 6.5, { fi: 10, u: [U.ykas, ['kase', 40]], a: 'yulaf' }),
+  F('Kırmızı mercimek (haşlanmış)', 116, 9, 20, 0.4, { fi: 8, u: [['porsiyon', 150]], a: 'mercimek' }),
+  F('Nohut (haşlanmış)', 164, 8.9, 27.4, 2.6, { fi: 7.6, u: [['porsiyon', 150], U.ykas] }),
+  F('Kuru fasulye (haşlanmış)', 139, 9.7, 25, 0.4, { fi: 6.3, u: [['porsiyon', 150]], a: 'fasulye' }),
+  F('Patates (haşlanmış)', 87, 1.9, 20, 0.1, { d: 1, fi: 1.8, u: [['adet', 170]] }),
+  F('Patates kızartması', 312, 3.4, 41, 15, { fi: 3.8, u: [['porsiyon', 120], ['büyük porsiyon', 180]], a: 'cips patates' }),
+  F('Mısır (haşlanmış)', 96, 3.4, 21, 1.5, { fi: 2.4, u: [['koçan', 100]], a: 'misir' }),
+
+  // Meyveler
+  F('Elma', 52, 0.3, 13.8, 0.2, { cat: 'meyve', fi: 2.4, s: 10.4, u: [['adet', 180]] }),
+  F('Muz', 89, 1.1, 22.8, 0.3, { cat: 'meyve', fi: 2.6, s: 12.2, u: [['adet', 120]] }),
+  F('Portakal', 47, 0.9, 11.8, 0.1, { cat: 'meyve', fi: 2.4, s: 9.4, u: [['adet', 150]] }),
+  F('Mandalina', 53, 0.8, 13.3, 0.3, { cat: 'meyve', fi: 1.8, s: 10.6, u: [['adet', 80]] }),
+  F('Çilek', 32, 0.7, 7.7, 0.3, { cat: 'meyve', fi: 2, s: 4.9, u: [['adet', 12], ['kase', 150]] }),
+  F('Üzüm', 69, 0.7, 18.1, 0.2, { cat: 'meyve', fi: 0.9, s: 15.5, u: [['salkım', 150], ['kase', 150]] }),
+  F('Karpuz', 30, 0.6, 7.6, 0.2, { cat: 'meyve', fi: 0.4, s: 6.2, u: [['dilim', 300]] }),
+  F('Kavun', 34, 0.8, 8.2, 0.2, { cat: 'meyve', fi: 0.9, s: 7.9, u: [['dilim', 200]] }),
+  F('Armut', 57, 0.4, 15.2, 0.1, { cat: 'meyve', fi: 3.1, s: 9.8, u: [['adet', 170]] }),
+  F('Şeftali', 39, 0.9, 9.5, 0.3, { cat: 'meyve', fi: 1.5, s: 8.4, u: [['adet', 150]] }),
+  F('Kiraz', 63, 1.1, 16, 0.2, { cat: 'meyve', fi: 2.1, s: 12.8, u: [['kase', 150]] }),
+  F('Kayısı', 48, 1.4, 11.1, 0.4, { cat: 'meyve', fi: 2, s: 9.2, u: [['adet', 35]] }),
+  F('Kuru kayısı', 241, 3.4, 62.6, 0.5, { cat: 'meyve', fi: 7.3, s: 53.4, u: [['adet', 8]] }),
+  F('İncir', 74, 0.8, 19.2, 0.3, { cat: 'meyve', fi: 2.9, s: 16.3, u: [['adet', 50]] }),
+  F('Kuru incir', 249, 3.3, 63.9, 0.9, { cat: 'meyve', fi: 9.8, s: 47.9, u: [['adet', 20]] }),
+  F('Hurma', 277, 1.8, 75, 0.2, { cat: 'meyve', fi: 6.7, s: 66.5, u: [['adet', 24]] }),
+  F('Nar', 83, 1.7, 18.7, 1.2, { cat: 'meyve', fi: 4, s: 13.7, u: [['adet', 280]] }),
+  F('Kivi', 61, 1.1, 14.7, 0.5, { cat: 'meyve', fi: 3, s: 9, u: [['adet', 75]] }),
+  F('Avokado', 160, 2, 8.5, 14.7, { cat: 'meyve', fi: 6.7, s: 0.7, u: [['adet', 150]] }),
+
+  // Sebzeler
+  F('Domates', 18, 0.9, 3.9, 0.2, { cat: 'sebze', fi: 1.2, s: 2.6, u: [['adet', 120]] }),
+  F('Salatalık', 15, 0.7, 3.6, 0.1, { cat: 'sebze', fi: 0.5, s: 1.7, u: [['adet', 150]], a: 'hiyar' }),
+  F('Marul', 15, 1.4, 2.9, 0.2, { cat: 'sebze', fi: 1.3, u: [['yaprak', 10]], a: 'salata yesillik' }),
+  F('Yeşil biber', 20, 0.9, 4.6, 0.2, { cat: 'sebze', fi: 1.7, u: [['adet', 30]], a: 'biber sivri carliston' }),
+  F('Havuç', 41, 0.9, 9.6, 0.2, { cat: 'sebze', fi: 2.8, s: 4.7, u: [['adet', 70]] }),
+  F('Soğan', 40, 1.1, 9.3, 0.1, { cat: 'sebze', fi: 1.7, u: [['adet', 110]] }),
+  F('Brokoli', 34, 2.8, 6.6, 0.4, { cat: 'sebze', fi: 2.6 }),
+  F('Ispanak', 23, 2.9, 3.6, 0.4, { cat: 'sebze', fi: 2.2 }),
+  F('Patlıcan', 25, 1, 5.9, 0.2, { cat: 'sebze', fi: 3, u: [['adet', 250]] }),
+  F('Kabak', 17, 1.2, 3.1, 0.3, { cat: 'sebze', fi: 1, u: [['adet', 200]], a: 'sakiz kabagi' }),
+  F('Mantar', 22, 3.1, 3.3, 0.3, { cat: 'sebze', fi: 1 }),
+
+  // Kuruyemiş, yağlar
+  F('Ceviz', 654, 15.2, 13.7, 65.2, { cat: 'kuruyemis', fi: 6.7, u: [['adet (iç)', 4], ['avuç', 30]] }),
+  F('Fındık', 628, 15, 16.7, 60.8, { cat: 'kuruyemis', fi: 9.7, u: [['avuç', 30], ['adet', 1.5]] }),
+  F('Badem', 579, 21.2, 21.6, 49.9, { cat: 'kuruyemis', fi: 12.5, u: [['avuç', 30], ['adet', 1.2]] }),
+  F('Antep fıstığı', 560, 20.2, 27.2, 45.3, { cat: 'kuruyemis', fi: 10.6, u: [['avuç', 30]] }),
+  F('Yer fıstığı', 567, 25.8, 16.1, 49.2, { cat: 'kuruyemis', fi: 8.5, u: [['avuç', 30]] }),
+  F('Fıstık ezmesi', 588, 25, 20, 50, { cat: 'kuruyemis', fi: 6, u: [U.ykas, U.tkas] }),
+  F('Zeytinyağı', 884, 0, 0, 100, { d: 1, u: [['yemek kaşığı', 13.5], ['tatlı kaşığı', 5], ['çay kaşığı', 4.5]], a: 'yag' }),
+  F('Ayçiçek yağı', 884, 0, 0, 100, { u: [['yemek kaşığı', 13.5], ['tatlı kaşığı', 5], ['çay kaşığı', 4.5]], a: 'yag sivi yag' }),
+  F('Yeşil zeytin', 145, 1, 3.8, 15.3, { fi: 3.3, u: [['adet', 4]] }),
+
+  // Kahvaltılık, tatlılar, içecekler
+  F('Bal', 304, 0.3, 82.4, 0, { s: 82.1, u: [U.ykas, U.tkas, U.ckas] }),
+  F('Reçel', 278, 0.4, 69, 0.1, { s: 48.5, u: [U.ykas, U.tkas], a: 'marmelat' }),
+  F('Tahin', 595, 17, 21.2, 53.8, { fi: 9.3, u: [U.ykas, U.tkas] }),
+  F('Toz şeker', 387, 0, 100, 0, { s: 100, u: [['küp şeker', 3], U.tkas, U.ckas], a: 'seker' }),
+  F('Baklava', 428, 6.7, 37.6, 29, { cat: 'tatli', u: [['dilim', 40]] }),
+  F('Sütlaç', 120, 3.5, 20, 3, { cat: 'tatli', est: true, u: [['kase', 180]] }),
+  F('Çay (şekersiz)', 1, 0, 0.3, 0, { ml: 1, u: [['çay bardağı', 100]] }),
+  F('Türk kahvesi (şekersiz)', 2, 0.1, 0.3, 0, { ml: 1, est: true, u: [['fincan', 65]] }),
+
+  // Türk yemekleri ve dışarıda yemek (tahmini)
+  F('Mercimek çorbası', 62, 3.5, 9, 1.5, { cat: 'yemek', est: true, u: [U.kase] }),
+  F('Ezogelin çorbası', 60, 2.8, 9, 1.5, { cat: 'yemek', est: true, u: [U.kase] }),
+  F('Yayla çorbası', 55, 2.5, 6, 2.3, { cat: 'yemek', est: true, u: [U.kase] }),
+  F('Tarhana çorbası', 50, 2, 7.5, 1.4, { cat: 'yemek', est: true, u: [U.kase] }),
+  F('Kuru fasulye yemeği', 120, 6, 15, 4, { cat: 'yemek', est: true, u: [['porsiyon', 250]] }),
+  F('Nohut yemeği', 120, 6, 16, 3.5, { cat: 'yemek', est: true, u: [['porsiyon', 250]] }),
+  F('Zeytinyağlı taze fasulye', 70, 1.8, 7, 4, { cat: 'yemek', est: true, u: [['porsiyon', 200]] }),
+  F('Karnıyarık', 110, 5, 7, 7, { cat: 'yemek', est: true, u: [['adet', 250]] }),
+  F('İmam bayıldı', 120, 1.5, 8, 9.5, { cat: 'yemek', est: true, u: [['adet', 250]] }),
+  F('Izgara köfte', 230, 18, 6, 15, { cat: 'yemek', est: true, u: [['adet', 30], ['porsiyon', 180]], a: 'kofte' }),
+  F('İçli köfte (kızartma)', 260, 9, 25, 14, { cat: 'yemek', est: true, u: [['adet', 60]] }),
+  F('İskender', 180, 10, 12, 10, { cat: 'yemek', est: true, u: [['porsiyon', 400]] }),
+  F('Et döner', 230, 18, 3, 16, { cat: 'yemek', est: true, u: [['porsiyon', 150]], a: 'doner' }),
+  F('Tavuk döner', 190, 20, 3, 11, { cat: 'yemek', est: true, u: [['porsiyon', 150]], a: 'doner' }),
+  F('Tavuk dürüm', 215, 13, 22, 8, { cat: 'yemek', est: true, u: [['adet', 300]], a: 'durum tavuk doner durum' }),
+  F('Et dürüm', 235, 13, 22, 10, { cat: 'yemek', est: true, u: [['adet', 300]], a: 'durum et doner durum' }),
+  F('Lahmacun', 230, 10, 32, 7, { cat: 'yemek', est: true, u: [['adet', 130]] }),
+  F('Kıymalı pide', 250, 11, 30, 9, { cat: 'yemek', est: true, u: [['porsiyon', 300]], a: 'pide' }),
+  F('Kaşarlı pide', 270, 11, 32, 11, { cat: 'yemek', est: true, u: [['porsiyon', 300]], a: 'pide' }),
+  F('Mantı (yoğurtlu)', 160, 7, 20, 5.5, { cat: 'yemek', est: true, u: [['porsiyon', 300]], a: 'manti' }),
+  F('Menemen', 100, 6, 4, 7, { cat: 'yemek', est: true, u: [['porsiyon', 250]] }),
+  F('Sigara böreği', 290, 9, 26, 17, { cat: 'yemek', est: true, u: [['adet', 30]], a: 'borek' }),
+  F('Su böreği', 230, 9, 20, 13, { cat: 'yemek', est: true, u: [['dilim', 120]], a: 'borek' }),
+  F('Peynirli gözleme', 230, 8, 30, 9, { cat: 'yemek', est: true, u: [['adet', 250]], a: 'gozleme' }),
+  F('Kısır', 150, 3, 22, 6, { cat: 'yemek', est: true, u: [['porsiyon', 150]] }),
+  F('Çoban salatası', 50, 0.9, 4, 3.5, { cat: 'yemek', est: true, u: [['porsiyon', 200]], a: 'salata' }),
+  F('Cacık', 45, 2.5, 3.5, 2.5, { cat: 'yemek', est: true, u: [U.kase] }),
+  F('Zeytinyağlı yaprak sarma', 165, 2.8, 20, 8, { cat: 'yemek', est: true, u: [['adet', 25]], a: 'dolma sarma' }),
+  F('Etli biber dolması', 120, 6, 12, 5, { cat: 'yemek', est: true, u: [['adet', 120]], a: 'dolma' }),
+  F('Tavuk sote', 130, 15, 5, 6, { cat: 'yemek', est: true, u: [['porsiyon', 250]], a: 'tavuk' }),
+  F('Kremalı tavuklu makarna', 180, 9, 18, 8, { cat: 'yemek', est: true, u: [['tabak', 350]], a: 'makarna tavuklu' }),
+  F('Humus', 166, 7.9, 14.3, 9.6, { fi: 6, u: [U.ykas] }),
+  F('Kaşarlı tost', 290, 13, 30, 13, { cat: 'yemek', est: true, u: [['adet', 130]], a: 'tost' }),
+  F('Peynirli poğaça', 350, 9, 38, 18, { cat: 'yemek', est: true, u: [['adet', 70]], a: 'pogaca' }),
+  F('Pizza (peynirli)', 266, 11, 33, 10, { cat: 'yemek', fi: 2.3, u: [['dilim', 107]] }),
+  F('Hamburger', 250, 13, 24, 11, { cat: 'yemek', est: true, u: [['adet', 200]] }),
+];
+
+export const BRANDS_TR = [
+  'Ülker', 'Eti', 'Torku', 'Pınar', 'Sütaş', 'İçim', 'Dardanel', 'Danone', 'Tat', 'Tamek', 'Tukaş', 'Banvit', 'Şenpiliç',
+  'Uno', 'Dimes', 'Cappy', 'Coca-Cola', 'Pepsi', 'Uludağ', 'Beypazarı', 'Erikli', 'Hayat', 'Nestlé', 'Nescafé', 'Lipton',
+  'Doğadan', 'Çaykur', 'Filiz', 'Nuh\'un Ankara', 'Barilla', 'Knorr', 'Bizim', 'Komili', 'Yudum', 'Kristal', 'Orkide',
+  'Tariş', 'Sek', 'Dost', 'Yörsan', 'Ekici', 'Muratbey', 'Tahsildaroğlu', 'Koska', 'Seyidoğlu', 'Mis', 'Altınkılıç',
+  'Kent', 'Kinder', 'Milka', 'Nutella', 'Lay\'s', 'Ruffles', 'Doritos', 'Cheetos', 'Çerezza', 'Patos', 'Tadım', 'Peyman',
+  'Şölen', 'Elvan', 'Kervan', 'Tadelle', 'Biscolata', 'Albeni', 'Çokonat', 'Metro', 'Halley', 'Hanımeller', 'Burçak',
+  'Karam', 'Pozitif', 'Browni', 'Petito', 'Topkek', 'Cin', 'Popkek', 'Kinder', 'Algida', 'Magnum', 'Golf', 'Maraş',
+  'Ön Gıda', 'Trakya Birlik', 'Superfresh', 'Pinar', 'Namet', 'Apikoğlu', 'Polonez', 'Aytaç', 'Bahçıvan', 'Önem',
+  'BİM', 'A101', 'ŞOK', 'Migros', 'CarrefourSA', 'Dost', 'Ülker Bizim', 'Billur Tuz', 'Arifoğlu', 'Duru', 'Reis',
+  'Yayla', 'Efsane', 'Söke', 'Sinangil', 'Ankara Makarna', 'Oba', 'Torku Banada', 'Saray', 'Tamek', 'Fersan', 'Lezita',
+  'Gedik Piliç', 'Kahve Dünyası', 'Mehmet Efendi', 'Tchibo', 'Jacobs', 'Starbucks', 'Fuse Tea', 'Didi', 'Niğde Gazozu',
+];

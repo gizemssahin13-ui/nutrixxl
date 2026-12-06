@@ -1,0 +1,177 @@
+// Enerji ve makro hesapları (saf fonksiyonlar)
+// BMR: Mifflin-St Jeor (1990). TDEE: BMR × fiziksel aktivite katsayısı (PAL).
+// 1 kg vücut ağırlığı değişimi ≈ 7700 kcal varsayımı (yaygın kullanılan yaklaşık değer).
+
+import { todayKey, addDays, daysBetween, round } from './text.js';
+
+export const KCAL_PER_KG = 7700;
+
+export const ACTIVITY = [
+  { id: 'sedanter', label: 'Masa başı', desc: 'Günün çoğu oturarak geçiyor', pal: 1.2 },
+  { id: 'hafif', label: 'Hafif hareketli', desc: 'Biraz yürüyüş, ayakta işler', pal: 1.3 },
+  { id: 'orta', label: 'Hareketli', desc: 'Gün boyu ayakta, sık yürüyüş', pal: 1.45 },
+  { id: 'yogun', label: 'Çok hareketli', desc: 'Fiziksel olarak ağır iş', pal: 1.6 },
+];
+
+export const EXERCISE = [
+  { id: '0', label: 'Hiç', desc: 'Düzenli egzersiz yok', add: 0 },
+  { id: '1-2', label: 'Haftada 1–2', desc: 'Hafif/orta antrenman', add: 0.1 },
+  { id: '3-4', label: 'Haftada 3–4', desc: 'Düzenli antrenman', add: 0.2 },
+  { id: '5-6', label: 'Haftada 5–6', desc: 'Sık ve yoğun antrenman', add: 0.3 },
+  { id: '7', label: 'Her gün', desc: 'Günlük yoğun antrenman', add: 0.4 },
+];
+
+export const GOALS = [
+  { id: 'ver', label: 'Kilo vermek' },
+  { id: 'koru', label: 'Kilomu korumak' },
+  { id: 'al', label: 'Kilo almak' },
+];
+
+// Güvenli hız sınırları
+const MAX_LOSS_PCT_WEEK = 0.01;   // vücut ağırlığının %1'i / hafta
+const MAX_LOSS_KG_WEEK = 1.0;
+const MAX_GAIN_KG_WEEK = 0.5;
+const DEFAULT_LOSS_KG_WEEK = 0.5;
+const DEFAULT_GAIN_KG_WEEK = 0.25;
+
+export function bmr({ sex, weight, height, age }) {
+  const base = 10 * weight + 6.25 * height - 5 * age;
+  return sex === 'kadin' ? base - 161 : base + 5;
+}
+
+export function palOf(activity, exercise) {
+  const a = ACTIVITY.find(x => x.id === activity) || ACTIVITY[0];
+  const e = EXERCISE.find(x => x.id === exercise) || EXERCISE[0];
+  return Math.min(2.2, a.pal + e.add);
+}
+
+export function minCalories(sex) {
+  return sex === 'kadin' ? 1200 : 1500;
+}
+
+export function bmi(weight, heightCm) {
+  const h = heightCm / 100;
+  return weight / (h * h);
+}
+
+/**
+ * Profil → hedefler
+ * profile: {sex, age, height, weight, targetWeight, targetDate (YYYY-MM-DD|null), activity, exercise, goal}
+ */
+export function computePlan(profile, today = todayKey()) {
+  const p = profile;
+  const B = bmr(p);
+  const pal = palOf(p.activity, p.exercise);
+  const tdee = B * pal;
+  const floor = minCalories(p.sex);
+  const warnings = [];
+
+  let goal = p.goal;
+  const diffKg = (p.targetWeight ?? p.weight) - p.weight; // + almak, - vermek
+  if (goal === 'ver' && diffKg >= 0) warnings.push({ level: 'info', text: 'Hedef kilonuz mevcut kilonuzdan düşük değil. Hedef "kilo vermek" olduğu hâlde hesap koruma olarak yapıldı.' });
+  if (goal === 'al' && diffKg <= 0) warnings.push({ level: 'info', text: 'Hedef kilonuz mevcut kilonuzdan yüksek değil. Hesap koruma olarak yapıldı.' });
+  if ((goal === 'ver' && diffKg >= 0) || (goal === 'al' && diffKg <= 0)) goal = 'koru';
+
+  const maxLossWeek = Math.min(MAX_LOSS_KG_WEEK, p.weight * MAX_LOSS_PCT_WEEK);
+  // Kalori tabanı da kilo verme hızını sınırlar
+  const maxDeficitByFloor = Math.max(0, tdee - floor);
+  const maxLossWeekByFloor = (maxDeficitByFloor * 7) / KCAL_PER_KG;
+  const safeLossWeek = Math.max(0, Math.min(maxLossWeek, maxLossWeekByFloor));
+
+  let dailyDelta = 0;          // kalori farkı (+ fazla, - açık)
+  let weeklyRate = 0;          // kg/hafta (+ al, - ver)
+  let requestedWeekly = null;
+  let suggestedDate = null;
+  let unsafe = false;
+  let daysLeft = null;
+
+  if (goal !== 'koru') {
+    const absKg = Math.abs(diffKg);
+    let weekly;
+    if (p.targetDate) {
+      daysLeft = daysBetween(today, p.targetDate);
+      if (daysLeft <= 0) {
+        warnings.push({ level: 'warn', text: 'Hedef tarih bugün veya geçmişte. Güvenli bir tempo ile hesaplandı.' });
+        weekly = goal === 'ver' ? Math.min(DEFAULT_LOSS_KG_WEEK, safeLossWeek) : DEFAULT_GAIN_KG_WEEK;
+        unsafe = true;
+      } else {
+        weekly = absKg / (daysLeft / 7);
+        requestedWeekly = weekly;
+      }
+    } else {
+      weekly = goal === 'ver' ? Math.min(DEFAULT_LOSS_KG_WEEK, safeLossWeek) : DEFAULT_GAIN_KG_WEEK;
+    }
+
+    const limit = goal === 'ver' ? safeLossWeek : MAX_GAIN_KG_WEEK;
+    if (requestedWeekly != null && requestedWeekly > limit + 1e-9) {
+      unsafe = true;
+      weekly = limit;
+      const days = Math.ceil((absKg / Math.max(limit, 0.05)) * 7);
+      suggestedDate = addDays(today, days);
+      const req = round(requestedWeekly, 2).toLocaleString('tr-TR');
+      const lim = round(limit, 2).toLocaleString('tr-TR');
+      warnings.push({
+        level: 'danger',
+        text: goal === 'ver'
+          ? `Seçtiğiniz tarih haftada yaklaşık ${req} kg kayıp gerektiriyor. Güvenli üst sınır sizin için haftada ~${lim} kg. Hesap bu sınıra göre yapıldı.`
+          : `Seçtiğiniz tarih haftada yaklaşık ${req} kg alım gerektiriyor. Sağlıklı üst sınır haftada ~${lim} kg. Hesap bu sınıra göre yapıldı.`,
+      });
+    }
+    weeklyRate = goal === 'ver' ? -weekly : weekly;
+    dailyDelta = (weeklyRate * KCAL_PER_KG) / 7;
+  }
+
+  let calories = tdee + dailyDelta;
+  if (calories < floor) {
+    calories = floor;
+    dailyDelta = calories - tdee;
+    weeklyRate = (dailyDelta * 7) / KCAL_PER_KG;
+    warnings.push({ level: 'warn', text: `Günlük kalori, güvenli alt sınır olan ${floor} kcal'nin altına düşürülmedi.` });
+  }
+
+  // Tahmini süre
+  let etaDays = null, etaDate = null;
+  if (goal !== 'koru' && Math.abs(weeklyRate) > 0.01) {
+    etaDays = Math.ceil((Math.abs(diffKg) / Math.abs(weeklyRate)) * 7);
+    etaDate = addDays(today, etaDays);
+  }
+
+  // Makrolar
+  const curBmi = bmi(p.weight, p.height);
+  // Yüksek BMI'da protein, BMI 25'e karşılık gelen ağırlık üzerinden
+  const refWeight = curBmi > 30 ? 25 * (p.height / 100) ** 2 : p.weight;
+  const proteinPerKg = goal === 'koru' ? 1.6 : 1.8;
+  const protein = refWeight * proteinPerKg;
+  let fat = Math.max((calories * 0.27) / 9, p.weight * 0.6);
+  let carbs = (calories - protein * 4 - fat * 9) / 4;
+  if (carbs < 50) {
+    carbs = 50;
+    fat = Math.max(0, (calories - protein * 4 - carbs * 4) / 9);
+  }
+
+  const targetBmi = p.targetWeight ? bmi(p.targetWeight, p.height) : null;
+  if (targetBmi && targetBmi < 18.5) warnings.push({ level: 'danger', text: `Hedef kilonuz boyunuza göre zayıf aralıkta (VKİ ${round(targetBmi, 1).toLocaleString('tr-TR')}). Bir sağlık uzmanına danışmanızı öneririz.` });
+  if (p.age < 18) warnings.push({ level: 'warn', text: '18 yaş altı için bu formüller ve kalori kısıtlaması uygun olmayabilir; bir uzmana danışın.' });
+
+  return {
+    bmr: round(B), tdee: round(tdee), pal: round(pal, 2),
+    calories: round(calories), protein: round(protein), carbs: round(carbs), fat: round(fat),
+    dailyDelta: round(dailyDelta), weeklyRate: round(weeklyRate, 2), effectiveGoal: goal,
+    etaDays, etaDate, suggestedDate, unsafe, warnings, bmi: round(curBmi, 1), daysLeft,
+  };
+}
+
+export function scaleNutrients(per100, grams) {
+  const f = grams / 100;
+  const out = {};
+  for (const k of ['kcal', 'protein', 'carbs', 'fat', 'sugar', 'fiber', 'salt']) {
+    out[k] = per100[k] == null || per100[k] === '' ? null : per100[k] * f;
+  }
+  return out;
+}
+
+export function sumEntries(entries) {
+  const t = { kcal: 0, protein: 0, carbs: 0, fat: 0, sugar: 0, fiber: 0 };
+  for (const e of entries) for (const k in t) t[k] += e.n?.[k] || 0;
+  return t;
+}
