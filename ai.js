@@ -7,13 +7,13 @@
 import { S } from './store.js';
 
 export const PROVIDERS = [
-  { id: 'pollinations', label: 'Otomatik ücretsiz (Pollinations)', desc: 'Anahtar veya hesap gerekmez. Ücretsizdir ama yoğunlukta yavaşlayabilir veya sınır koyabilir.' },
+  { id: 'auto', label: 'Otomatik (önerilen)', desc: 'Hiçbir şey girmen gerekmez. Ücretsiz servisleri sırayla dener; hiçbiri cevap vermezse yerel hesaplayıcıya geçer.' },
   { id: 'puter', label: 'Puter (ücretsiz hesap)', desc: 'İlk kullanımda bir kez Puter hesabına giriş ister. GPT modelleri kullanılır.' },
   { id: 'gemini', label: 'Google Gemini (kendi anahtarım)', desc: 'aistudio.google.com üzerinden ücretsiz anahtar gerekir. En tutarlı seçenek.' },
   { id: 'off', label: 'Kapalı (yerel hesaplayıcı)', desc: 'Hiçbir veri dışarı gönderilmez; yapay zekâ özellikleri kapanır.' },
 ];
 
-export function provider() { return S.settings.aiProvider || 'pollinations'; }
+export function provider() { const p = S.settings.aiProvider; return !p || p === 'pollinations' ? 'auto' : p; }
 export function providerLabel() { return PROVIDERS.find(p => p.id === provider())?.label || ''; }
 export function aiReady() {
   const p = provider();
@@ -65,12 +65,24 @@ async function pollinations({ system, messages, image, json }) {
   });
   const body = { model: 'openai', messages: msgs, referrer: 'nutrix', private: true };
   if (json) body.response_format = { type: 'json_object' };
-  let r;
-  try {
-    r = await fetch('https://text.pollinations.ai/openai', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  } catch {
-    throw new Error('Ücretsiz yapay zekâ servisine ulaşılamadı. Biraz sonra tekrar dene veya Profil › Yapay zekâ bölümünden başka bir seçenek seç.');
+  const endpoints = ['https://text.pollinations.ai/openai', 'https://gen.pollinations.ai/v1/chat/completions'];
+  let r = null, lastErr = null;
+  for (const url of endpoints) {
+    try {
+      r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      if (r.ok) break;
+      lastErr = new Error('HTTP ' + r.status);
+    } catch (e) { lastErr = e; r = null; }
   }
+  if ((!r || !r.ok) && !image) {
+    // son çare: basit GET uç noktası (sadece metin)
+    const prompt = msgs.filter(m => m.role !== 'system').map(m => (m.role === 'user' ? 'Kullanıcı: ' : 'Asistan: ') + m.content).join('\n').slice(-3500);
+    try {
+      const g = await fetch(`https://text.pollinations.ai/${encodeURIComponent(prompt)}?model=openai&system=${encodeURIComponent((system || '').slice(0, 1500))}${json ? '&json=true' : ''}`);
+      if (g.ok) return g.text();
+    } catch {}
+  }
+  if (!r) throw new Error('Ücretsiz yapay zekâ servisine ulaşılamadı.');
   if (r.status === 429) throw new Error('Ücretsiz servis şu an yoğun (istek sınırı). 15–30 saniye sonra tekrar dene.');
   if (r.status === 401 || r.status === 402 || r.status === 403) throw new Error('Ücretsiz anahtarsız servis bu isteği kabul etmedi; servis koşullarını değiştirmiş olabilir. Profil › Yapay zekâ bölümünden Puter veya Gemini seçebilirsin.');
   if (!r.ok) throw new Error('Ücretsiz yapay zekâ servisi hata verdi (HTTP ' + r.status + ').');
@@ -119,11 +131,26 @@ async function puterCall({ system, messages, image }) {
   return text;
 }
 
+let autoWorking = null; // oturum boyunca çalışan servisi hatırla
+async function autoChain(opts) {
+  const order = autoWorking === 'puter' ? ['puter', 'pollinations'] : ['pollinations', 'puter'];
+  const errs = [];
+  for (const name of order) {
+    try {
+      const t = name === 'puter' ? await puterCall(opts) : await pollinations(opts);
+      autoWorking = name;
+      return t;
+    } catch (e) { errs.push(e?.message || String(e)); }
+  }
+  throw new Error('Ücretsiz yapay zekâ servislerine şu an ulaşılamadı (' + errs[0] + '). Biraz sonra tekrar dene.');
+}
+
 async function complete(opts) {
   if (!aiReady()) throw new Error('Yapay zekâ bağlantısı kapalı.');
   offlineCheck();
   const p = provider();
   try {
+    if (p === 'auto') return await autoChain(opts);
     if (p === 'gemini') return await gemini(opts);
     if (p === 'puter') return await puterCall(opts);
     return await pollinations(opts);

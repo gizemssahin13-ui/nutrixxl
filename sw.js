@@ -1,7 +1,7 @@
 // NUTRIX Service Worker
 // Yeni sürüm yayınlarken VERSION değerini artırın. Kullanıcı verileri IndexedDB'dedir;
 // bu dosya yalnızca uygulama dosyalarının önbelleğini yönetir ve verilere asla dokunmaz.
-const VERSION = '1.1.0';
+const VERSION = '1.1.1';
 const SHELL = `nutrix-shell-${VERSION}`;
 const VENDOR = 'nutrix-vendor-v1';   // büyük kütüphaneler (OCR/barkod), sürümler arasında korunur
 const IMAGES = 'nutrix-img-v1';      // ürün görselleri

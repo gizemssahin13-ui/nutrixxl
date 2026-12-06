@@ -469,3 +469,10 @@ select.input { background-image: linear-gradient(45deg, transparent 50%, var(--m
 [data-theme="dark"] .sheet-bg, [data-theme="dark"] .busy { background: rgba(0,0,0,.55); }
 .wlist .ml-row { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 14px; }
 .wlist .ml-row:first-of-type { border-top: 0; }
+.bmi { display: inline-block; font-size: 11.5px; font-weight: 650; padding: 2px 7px; border-radius: 7px; margin-left: 4px; vertical-align: 1px; }
+.bmi.ok { background: #E1F0E3; color: #23733D; }
+.bmi.warn { background: #F7EBD3; color: #8A6116; }
+.bmi.danger { background: #F8E1DB; color: #9A3722; }
+[data-theme="dark"] .bmi.ok { background: #1E3324; color: #8FD3A0; }
+[data-theme="dark"] .bmi.warn { background: #3A2F1B; color: #E8C88A; }
+[data-theme="dark"] .bmi.danger { background: #3D231D; color: #F0A898; }

@@ -99,7 +99,7 @@ export async function loadAll() {
   }
   if (all.settings) S.settings = { ...S.settings, ...all.settings };
   // v1.0 → v1.1: yapay zekâ sağlayıcısı seçimi
-  if (!S.settings.aiProvider) S.settings.aiProvider = (S.settings.aiEnabled && S.settings.aiKey) ? 'gemini' : 'pollinations';
+  if (!S.settings.aiProvider || S.settings.aiProvider === 'pollinations') S.settings.aiProvider = (S.settings.aiEnabled && S.settings.aiKey) ? 'gemini' : 'auto';
   if (!S.meals?.length) S.meals = DEFAULT_MEALS.map(name => ({ id: uid(), name }));
   return S;
 }

@@ -37,6 +37,12 @@ Bütün kişisel veriler **sadece telefonda** (IndexedDB) tutulur; GitHub'a hiç
 Kayıtlar IndexedDB'de durur; Service Worker sadece uygulama dosyalarının önbelleğini değiştirir, verilere dokunmaz.
 Yine de ayda bir **Profil › Veriler › Yedeği dışa aktar** ile yedek alman önerilir (Dosyalar uygulamasına kaydedilir).
 
+## 3b. Hedef tarih ve tempo
+
+Hedef kilo ve tarih girdiğinde haftalık tempo **senin tarihine göre** hesaplanır. Tempo önerilen sınırı aşarsa uyarı ve daha güvenli bir tarih önerisi görürsün,
+ama hesap senin tarihinle yapılır. İstersen Profil'den "Güvenli tempo"ya geçebilirsin. Tek istisna: günlük kalori kadınlarda 1200, erkeklerde 1500 kcal'nin
+altına indirilmez; tarih bunu gerektiriyorsa ne kadar kalori gerektiği ve bu tabanla hangi tarihte ulaşacağın açıkça yazılır.
+
 ## 4. Özellikler ve nasıl çalıştıkları
 
 | Özellik | Nasıl | Ücretsiz mi? | İnternet |
@@ -50,7 +56,7 @@ Yine de ayda bir **Profil › Veriler › Yedeği dışa aktar** ile yedek alman
 | Canlı barkod | ZXing, cihaz üzerinde + Open Food Facts | Evet | Ürün için gerekir |
 | Besin etiketi okuma (OCR) | Tesseract.js Türkçe modeli, **cihaz üzerinde** | Evet | Sadece ilk indirmede |
 | Ambalajdan ürün tanıma | Cihaz üzerinde OCR → olası eşleşmeleri arama (YZ bağlıysa Gemini) | Evet | Gerekir |
-| Fotoğraftan yemek analizi | Seçilen yapay zekâ servisi | Evet (Pollinations/Puter) | Gerekir |
+| Fotoğraftan yemek analizi | Seçilen yapay zekâ servisi (varsayılan: otomatik) | Evet | Gerekir |
 | Asistan | Seçilen yapay zekâ servisi; ulaşılamazsa yerel hesaplayıcı | Evet | Gerekir |
 | Geçmiş, grafikler, tarifler, favoriler | Cihaz içinde | Evet | Gerekmez |
 
@@ -58,9 +64,9 @@ Yine de ayda bir **Profil › Veriler › Yedeği dışa aktar** ile yedek alman
 
 OpenAI'ın ChatGPT için anahtarsız ve ücretsiz resmî bir bağlantısı **yoktur**. NUTRIX bu yüzden şu seçenekleri sunar (Profil › Yapay zekâ):
 
-- **Otomatik ücretsiz (Pollinations)** — varsayılan. Anahtar veya hesap gerekmez. Topluluk tarafından işletilen ücretsiz bir aracıdır:
-  anonim kullanımda istek sınırı vardır (yaklaşık 15 saniyede bir istek), yoğunlukta yavaşlayabilir, koşullarını haber vermeden değiştirebilir.
-  Ulaşılamazsa asistan otomatik olarak yerel hesaplayıcıyla yanıt verir.
+- **Otomatik (önerilen)** — varsayılan, hiçbir şey girmen gerekmez. Sırayla ücretsiz servisleri dener (Pollinations'ın anahtarsız uç noktaları,
+  sonra Puter). Bu servisler üçüncü taraflardır: istek sınırı koyabilir, yavaşlayabilir veya anahtarsız erişimi kapatabilir.
+  Puter'a sıra gelirse bir kez giriş penceresi açılabilir. Hiçbiri cevap vermezse asistan yerel hesaplayıcıyla yanıt verir.
 - **Puter (ücretsiz hesap)** — ilk kullanımda bir kez Puter hesabına giriş ister; GPT modellerini kullanır. Kullanım Puter hesabındaki bakiyeden düşer.
 - **Google Gemini (kendi anahtarım)** — aistudio.google.com üzerinden ücretsiz anahtar. En tutarlı seçenek. Anahtar yalnızca telefonda saklanır, yedeğe eklenmez.
 - **Kapalı** — hiçbir veri dışarı gönderilmez; asistan yerel hesaplayıcı olarak çalışır, fotoğraftan yemek analizi kapanır.

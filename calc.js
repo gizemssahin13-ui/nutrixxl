@@ -49,6 +49,24 @@ export function minCalories(sex) {
   return sex === 'kadin' ? 1200 : 1500;
 }
 
+/** Dünya Sağlık Örgütü (WHO) yetişkin VKİ sınıflaması */
+export function bmiCategory(b) {
+  if (!(b > 0)) return null;
+  if (b < 16) return { label: 'Ciddi zayıf', level: 'danger', range: '16 altı' };
+  if (b < 18.5) return { label: 'Zayıf', level: 'warn', range: '16–18,4' };
+  if (b < 25) return { label: 'Normal', level: 'ok', range: '18,5–24,9' };
+  if (b < 30) return { label: 'Fazla kilolu', level: 'warn', range: '25–29,9' };
+  if (b < 35) return { label: 'Obez (1. derece)', level: 'danger', range: '30–34,9' };
+  if (b < 40) return { label: 'Obez (2. derece)', level: 'danger', range: '35–39,9' };
+  return { label: 'Obez (3. derece)', level: 'danger', range: '40 ve üzeri' };
+}
+
+/** Boya göre normal VKİ aralığına (18,5–24,9) denk gelen kilo aralığı */
+export function healthyWeightRange(heightCm) {
+  const h = heightCm / 100;
+  return [round(18.5 * h * h, 1), round(24.9 * h * h, 1)];
+}
+
 export function bmi(weight, heightCm) {
   const h = heightCm / 100;
   return weight / (h * h);
@@ -103,30 +121,45 @@ export function computePlan(profile, today = todayKey()) {
     }
 
     const limit = goal === 'ver' ? safeLossWeek : MAX_GAIN_KG_WEEK;
-    if (requestedWeekly != null && requestedWeekly > limit + 1e-9) {
+    const limitPct = goal === 'ver' ? maxLossWeek : MAX_GAIN_KG_WEEK; // kalori tabanından bağımsız tempo sınırı
+    if (requestedWeekly != null && requestedWeekly > limitPct + 1e-9) {
       unsafe = true;
-      weekly = limit;
-      const days = Math.ceil((absKg / Math.max(limit, 0.05)) * 7);
+      const days = Math.ceil((absKg / Math.max(limitPct, 0.05)) * 7);
       suggestedDate = addDays(today, days);
       const req = round(requestedWeekly, 2).toLocaleString('tr-TR');
-      const lim = round(limit, 2).toLocaleString('tr-TR');
-      warnings.push({
-        level: 'danger',
-        text: goal === 'ver'
-          ? `Seçtiğiniz tarih haftada yaklaşık ${req} kg kayıp gerektiriyor. Güvenli üst sınır sizin için haftada ~${lim} kg. Hesap bu sınıra göre yapıldı.`
-          : `Seçtiğiniz tarih haftada yaklaşık ${req} kg alım gerektiriyor. Sağlıklı üst sınır haftada ~${lim} kg. Hesap bu sınıra göre yapıldı.`,
-      });
+      const lim = round(limitPct, 2).toLocaleString('tr-TR');
+      if (p.pace === 'safe') {
+        weekly = Math.min(limit, limitPct);
+        warnings.push({ level: 'danger', text: goal === 'ver'
+          ? `Seçtiğin tarih haftada ~${req} kg kayıp gerektiriyor. "Güvenli tempo" açık olduğu için hesap haftada ~${lim} kg'a göre yapıldı.`
+          : `Seçtiğin tarih haftada ~${req} kg alım gerektiriyor. "Güvenli tempo" açık olduğu için hesap haftada ~${lim} kg'a göre yapıldı.` });
+      } else {
+        warnings.push({ level: 'danger', text: goal === 'ver'
+          ? `Hesap senin tarihine göre yapıldı: haftada ~${req} kg. Önerilen üst sınır senin için haftada ~${lim} kg; bu hızda kas kaybı, yorgunluk ve geri kilo alma riski artar.`
+          : `Hesap senin tarihine göre yapıldı: haftada ~${req} kg. Sağlıklı üst sınır haftada ~${lim} kg; bu hızda alınan kilonun çoğu yağ olur.`, pace: true });
+      }
     }
     weeklyRate = goal === 'ver' ? -weekly : weekly;
     dailyDelta = (weeklyRate * KCAL_PER_KG) / 7;
   }
 
   let calories = tdee + dailyDelta;
+  const requiredCalories = calories;      // tarihe yetişmek için gereken kalori (sınırsız)
+  let floorBound = false;
   if (calories < floor) {
+    floorBound = true;
+    // tempo uyarısı yerine taban açıklaması gösterilecek (çelişkili mesaj olmasın)
+    for (let i = warnings.length - 1; i >= 0; i--) if (warnings[i].pace) warnings.splice(i, 1);
     calories = floor;
     dailyDelta = calories - tdee;
     weeklyRate = (dailyDelta * 7) / KCAL_PER_KG;
-    warnings.push({ level: 'warn', text: `Günlük kalori, güvenli alt sınır olan ${floor} kcal'nin altına düşürülmedi.` });
+    const fmtK = v => Math.round(v).toLocaleString('tr-TR');
+    if (goal === 'ver' && p.targetDate) {
+      const etaFloor = addDays(today, Math.ceil((Math.abs(diffKg) / Math.max(Math.abs(weeklyRate), 0.01)) * 7));
+      warnings.push({ level: 'danger', text: `Bu tarihe yetişmek için günde yaklaşık ${fmtK(Math.max(requiredCalories, 0))} kcal alman gerekirdi. Bu, ${p.sex === 'kadin' ? 'kadınlar' : 'erkekler'} için uzman gözetimi olmadan önerilen en düşük miktar olan ${floor} kcal'nin altında. Bu yüzden günlük hedefin ${floor} kcal'de tutuldu: haftada ~${round(Math.abs(weeklyRate), 2).toLocaleString('tr-TR')} kg verirsin ve hedefe yaklaşık ${etaFloor.split('-').reverse().join('.')} tarihinde ulaşırsın. Tarihine yetişmek için hareketini artırabilir (aktivite/egzersiz seviyesini güncelle) ya da tarihi ileri alabilirsin.`, floor: true });
+    } else {
+      warnings.push({ level: 'warn', text: `Günlük kalori, güvenli alt sınır olan ${floor} kcal'nin altına düşürülmedi.` });
+    }
   }
 
   // Tahmini süre
@@ -157,7 +190,10 @@ export function computePlan(profile, today = todayKey()) {
     bmr: round(B), tdee: round(tdee), pal: round(pal, 2),
     calories: round(calories), protein: round(protein), carbs: round(carbs), fat: round(fat),
     dailyDelta: round(dailyDelta), weeklyRate: round(weeklyRate, 2), effectiveGoal: goal,
-    etaDays, etaDate, suggestedDate, unsafe, warnings, bmi: round(curBmi, 1), daysLeft,
+    etaDays, etaDate, suggestedDate, unsafe, warnings, pace: p.pace || 'date', bmi: round(curBmi, 1), daysLeft,
+    requestedWeekly: requestedWeekly == null ? null : round(goal === 'ver' ? -requestedWeekly : requestedWeekly, 2),
+    requiredCalories: round(requiredCalories), floorBound, floor,
+    bmiCat: bmiCategory(curBmi), targetBmi: targetBmi ? round(targetBmi, 1) : null, targetBmiCat: targetBmi ? bmiCategory(targetBmi) : null,
   };
 }
 

@@ -1,6 +1,6 @@
 // NUTRIX — ana uygulama
 import { S, loadAll, save, getDay, setDay, getDays, allDayKeys, foodKey, trackUse, slimFood, exportBackup, importBackup, wipeAll, logWeight, deleteWeight, cache } from './store.js';
-import { computePlan, ACTIVITY, EXERCISE, GOALS, scaleNutrients, sumEntries, weightInsights, movingAverage, defaultWaterGoal } from './calc.js';
+import { computePlan, healthyWeightRange, ACTIVITY, EXERCISE, GOALS, scaleNutrients, sumEntries, weightInsights, movingAverage, defaultWaterGoal } from './calc.js';
 import { LOCAL_FOODS, BRANDS_TR } from './foods-tr.js';
 import { norm, tokens, matchScore, fmt, round, parseNum, todayKey, addDays, daysBetween, prettyDate, parseKey, TR_MONTHS, uid, esc } from './text.js';
 import { searchProducts, getProduct } from './off.js';
@@ -11,7 +11,7 @@ import { startScanner, pickPhoto, downscale, ocr } from './camera.js';
 import { barChart, stackedMacro, lineChart } from './charts.js';
 import { I, $, $$, toast, sheet, confirmSheet, promptSheet, busy, foodThumb, ring } from './ui.js';
 
-export const VERSION = '1.1.0';
+export const VERSION = '1.1.1';
 const st = { tab: 'home', date: todayKey(), addMeal: null, added: 0, histMode: 'stats', histRange: 7, calMonth: null, chat: [] };
 let plan = null;
 const view = () => $('#view');
@@ -81,6 +81,9 @@ function mealPicker(cur) {
   return `<div class="presets"><button class="chip" data-p="3">3 ana öğün</button><button class="chip" data-p="5">3 + 2 ara öğün</button><button class="chip" data-p="sp">Sporcu</button></div>
   <div class="mp">${ALL_MEALS.map(m => `<label class="check"><input type="checkbox" value="${m}" ${sel.includes(m) ? 'checked' : ''}><span>${m}</span></label>`).join('')}</div>`;
 }
+function paceSeg(cur, id) {
+  return `<div class="fld"><span>Tempo</span><div class="seg" id="${id}"><button data-pace="date" class="${(cur || 'date') === 'date' ? 'on' : ''}">Benim tarihime göre</button><button data-pace="safe" class="${cur === 'safe' ? 'on' : ''}">Güvenli tempo</button></div></div>`;
+}
 function summaryHtml(d) {
   const prof = { ...d, targetWeight: d.goal === 'koru' ? d.weight : d.targetWeight, targetDate: d.goal === 'koru' ? null : d.targetDate };
   const p = computePlan(prof);
@@ -90,12 +93,28 @@ function summaryHtml(d) {
     <div class="kvs">
       <div><span>Bazal metabolizma (BMR)</span><b>${fmt(p.bmr)} kcal</b></div>
       <div><span>Günlük harcama (TDEE)</span><b>${fmt(p.tdee)} kcal</b></div>
-      ${p.effectiveGoal !== 'koru' ? `<div><span>Haftalık tempo</span><b>${p.weeklyRate > 0 ? '+' : ''}${fmt(p.weeklyRate, 2)} kg</b></div>
-      <div><span>Tahmini hedef tarihi</span><b>${p.etaDate ? prettyDate(p.etaDate).split(' ').slice(0, 2).join(' ') + ' ' + parseKey(p.etaDate).getFullYear() : '—'}</b></div>` : ''}
+      ${tempoRows(p)}
+      ${bmiRows(p, prof)}
     </div></div>
+    ${prof.targetDate ? paceSeg(d.pace, 'ob-pace') : ''}
     ${warnHtml(p.warnings)}
     ${p.suggestedDate ? `<button class="btn ghost" id="usesug">Önerilen tarihi kullan: ${prettyDate(p.suggestedDate).split(' ').slice(0, 2).join(' ')} ${parseKey(p.suggestedDate).getFullYear()}</button>` : ''}
     <p class="fine">Hesap: Mifflin-St Jeor + aktivite katsayısı (PAL ${fmt(p.pal, 2)}); 1 kg ≈ 7700 kcal varsayımı. Değerler tahminidir, tıbbi öneri değildir.</p>`;
+}
+function bmiRows(pl, prof) {
+  const [lo, hi] = healthyWeightRange(prof.height);
+  const tag = c => c ? `<span class="bmi ${c.level}">${c.label}</span>` : '';
+  return `<div><span>VKİ (şu an)</span><b>${fmt(pl.bmi, 1)} ${tag(pl.bmiCat)}</b></div>
+    ${pl.targetBmi && prof.targetWeight !== prof.weight ? `<div><span>VKİ (hedef kiloda)</span><b>${fmt(pl.targetBmi, 1)} ${tag(pl.targetBmiCat)}</b></div>` : ''}
+    <div><span>Boyuna göre normal aralık</span><b>${fmt(lo, 1)}–${fmt(hi, 1)} kg</b></div>`;
+}
+function tempoRows(pl) {
+  if (pl.effectiveGoal === 'koru') return '';
+  const sgn = v => (v > 0 ? '+' : '') + fmt(v, 2);
+  const diff = pl.requestedWeekly != null && Math.abs(pl.requestedWeekly - pl.weeklyRate) > 0.01;
+  return `${pl.requestedWeekly != null ? `<div><span>Tarihine göre gereken tempo</span><b>${sgn(pl.requestedWeekly)} kg/hafta</b></div>` : ''}
+    <div><span>${diff ? 'Uygulanan tempo' : 'Haftalık tempo'}</span><b>${sgn(pl.weeklyRate)} kg/hafta</b></div>
+    <div><span>Tahmini ulaşma</span><b>${pl.etaDate ? prettyDate(pl.etaDate).split(' ').slice(0, 2).join(' ') + ' ' + parseKey(pl.etaDate).getFullYear() : '—'}</b></div>`;
 }
 function warnHtml(ws) { return (ws || []).map(w => `<div class="warn ${w.level}">${I.info}<span>${esc(w.text)}</span></div>`).join(''); }
 
@@ -123,6 +142,7 @@ function renderOnboarding() {
   });
   $('#nodate')?.addEventListener('click', () => { $('#f').value = ''; $('#ob-next').click(); });
   $('#usesug')?.addEventListener('click', () => { const p = computePlan({ ...ob.d }); ob.d.targetDate = p.suggestedDate; renderOnboarding(); });
+  $$('#ob-pace [data-pace]').forEach(b => b.onclick = () => { ob.d.pace = b.dataset.pace; renderOnboarding(); });
   $('#ob-back')?.addEventListener('click', () => { let j = ob.step - 1; while (j > 0 && OB_STEPS[j].skip?.(ob.d)) j--; ob.step = Math.max(0, j); renderOnboarding(); });
   const f = $('#f');
   if (f && f.type !== 'date') { setTimeout(() => f.focus(), 350); f.onkeydown = e => { if (e.key === 'Enter') $('#ob-next').click(); }; }
@@ -141,7 +161,7 @@ function renderOnboarding() {
 }
 async function finishOnboarding() {
   const d = ob.d;
-  S.profile = { name: d.name, age: d.age, sex: d.sex, height: d.height, weight: d.weight, targetWeight: d.targetWeight ?? d.weight, targetDate: d.targetDate || null, activity: d.activity, exercise: d.exercise, goal: d.goal, startWeight: d.weight, startDate: todayKey() };
+  S.profile = { name: d.name, age: d.age, sex: d.sex, height: d.height, weight: d.weight, targetWeight: d.targetWeight ?? d.weight, targetDate: d.targetDate || null, activity: d.activity, exercise: d.exercise, goal: d.goal, pace: d.pace || 'date', startWeight: d.weight, startDate: todayKey() };
   S.meals = d.meals.map(name => ({ id: uid(), name }));
   S.settings.weighFreq = d.weigh || 'serbest';
   S.settings.weighDay = new Date().getDay();
@@ -1177,9 +1197,10 @@ async function renderProfile() {
       <div class="macros3"><div><b>${fmt(plan.calories)}</b><small>kcal</small></div><div><b>${plan.protein} g</b><small>Protein</small></div><div><b>${plan.carbs} g</b><small>Karb.</small></div><div><b>${plan.fat} g</b><small>Yağ</small></div></div>
       <div class="kvs">
         <div><span>BMR</span><b>${fmt(plan.bmr)} kcal</b></div><div><span>TDEE</span><b>${fmt(plan.tdee)} kcal</b></div>
-        <div><span>VKİ</span><b>${fmt(plan.bmi, 1)}</b></div>
-        ${plan.effectiveGoal !== 'koru' ? `<div><span>Haftalık tempo</span><b>${plan.weeklyRate > 0 ? '+' : ''}${fmt(plan.weeklyRate, 2)} kg</b></div><div><span>Tahmini ulaşma</span><b>${plan.etaDate ? prettyDate(plan.etaDate).split(' ').slice(0, 2).join(' ') + ' ' + parseKey(plan.etaDate).getFullYear() : '—'}</b></div>` : ''}
+        ${tempoRows(plan)}
+        ${bmiRows(plan, p)}
       </div>
+      ${p.targetDate && plan.effectiveGoal !== 'koru' ? paceSeg(p.pace, 'p-pace') : ''}
       ${warnHtml(plan.warnings)}
       ${plan.suggestedDate ? `<button class="btn ghost wide" id="p-sug">Önerilen tarihi kullan: ${prettyDate(plan.suggestedDate).split(' ').slice(0, 2).join(' ')} ${parseKey(plan.suggestedDate).getFullYear()}</button>` : ''}
     </div>
@@ -1225,6 +1246,7 @@ async function renderProfile() {
   </section>`;
   transition();
   $('#p-edit').onclick = profileEditor;
+  $$('#p-pace [data-pace]').forEach(b => b.onclick = async () => { S.profile.pace = b.dataset.pace; await save('profile'); recompute(); renderProfile(); toast(b.dataset.pace === 'safe' ? 'Güvenli tempo seçildi' : 'Hedef tarihine göre hesaplanıyor'); });
   $('#p-sug')?.addEventListener('click', async () => { S.profile.targetDate = plan.suggestedDate; await save('profile'); recompute(); renderProfile(); toast('Hedef tarih güncellendi'); });
   $('#m-add').onclick = async () => { const n = await promptSheet('Yeni öğün', '', 'ör. Spor sonrası'); if (n) { S.meals.push({ id: uid(), name: n }); await save('meals'); renderProfile(); } };
   $$('[data-mu]').forEach(b => b.onclick = async () => { const i = +b.dataset.mu; [S.meals[i - 1], S.meals[i]] = [S.meals[i], S.meals[i - 1]]; await save('meals'); renderProfile(); });
@@ -1247,7 +1269,7 @@ async function renderProfile() {
   $('#gl').onchange = async e => { S.settings.glass = +e.target.value; await saveSettings(); };
   $$('input[name=aip]').forEach(r => r.onchange = () => { $$('.radio').forEach(l => l.classList.toggle('on', l.contains(r) && r.checked)); $('#gem-f').hidden = r.value !== 'gemini'; });
   const saveAi = async () => {
-    S.settings.aiProvider = $('input[name=aip]:checked')?.value || 'pollinations';
+    S.settings.aiProvider = $('input[name=aip]:checked')?.value || 'auto';
     S.settings.aiKey = $('#ai-key').value.trim(); S.settings.aiModel = $('#ai-model').value.trim() || 'gemini-2.5-flash';
     S.settings.aiEnabled = S.settings.aiProvider === 'gemini';
     await saveSettings();
@@ -1281,6 +1303,7 @@ function profileEditor() {
     <label class="fld"><span>Hedef</span><select class="input" id="e-goal">${opt(GOALS, p.goal)}</select></label>
     <div class="row gap"><label class="fld grow"><span>Hedef kilo</span><input class="input" id="e-tw" inputmode="decimal" value="${p.targetWeight}"></label>
       <label class="fld grow"><span>Hedef tarih</span><input class="input" id="e-td" type="date" value="${p.targetDate || ''}"></label></div>
+    <label class="fld"><span>Tempo</span><select class="input" id="e-pace"><option value="date" ${(p.pace || 'date') === 'date' ? 'selected' : ''}>Benim tarihime göre</option><option value="safe" ${p.pace === 'safe' ? 'selected' : ''}>Güvenli tempo</option></select></label>
     <label class="fld"><span>Günlük aktivite</span><select class="input" id="e-act">${opt(ACTIVITY, p.activity)}</select></label>
     <label class="fld"><span>Egzersiz sıklığı</span><select class="input" id="e-ex">${opt(EXERCISE, p.exercise)}</select></label>
     <div id="e-prev"></div>
@@ -1289,14 +1312,14 @@ function profileEditor() {
     ...p, name: $('#e-name', s.el).value.trim() || p.name, age: parseNum($('#e-age', s.el).value), sex: $('#e-sex', s.el).value,
     height: parseNum($('#e-h', s.el).value), weight: parseNum($('#e-w', s.el).value), goal: $('#e-goal', s.el).value,
     targetWeight: parseNum($('#e-tw', s.el).value), targetDate: $('#e-td', s.el).value || null,
-    activity: $('#e-act', s.el).value, exercise: $('#e-ex', s.el).value,
+    activity: $('#e-act', s.el).value, exercise: $('#e-ex', s.el).value, pace: $('#e-pace', s.el).value,
   });
   const valid = d => d.age >= 13 && d.age <= 100 && d.height >= 120 && d.height <= 230 && d.weight >= 30 && d.weight <= 300 && d.targetWeight >= 30 && d.targetWeight <= 300;
   const prev = () => {
     const d = read();
     if (!valid(d)) { $('#e-prev', s.el).innerHTML = '<div class="warn warn">Değerleri kontrol et.</div>'; return; }
     const pl = computePlan(d);
-    $('#e-prev', s.el).innerHTML = `<div class="card tot"><b>${fmt(pl.calories)} kcal/gün</b><span>P ${pl.protein} g · K ${pl.carbs} g · Y ${pl.fat} g</span></div>${warnHtml(pl.warnings)}`;
+    $('#e-prev', s.el).innerHTML = `<div class="card tot"><b>${fmt(pl.calories)} kcal/gün</b><span>${pl.effectiveGoal !== 'koru' ? `Haftalık ${pl.weeklyRate > 0 ? '+' : ''}${fmt(pl.weeklyRate, 2)} kg · ` : ''}P ${pl.protein} g · K ${pl.carbs} g · Y ${pl.fat} g</span></div>${warnHtml(pl.warnings)}`;
   };
   s.el.addEventListener('input', prev); s.el.addEventListener('change', prev); prev();
   $('#e-ok', s.el).onclick = async () => {
