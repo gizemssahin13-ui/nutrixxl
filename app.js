@@ -11,7 +11,7 @@ import { startScanner, pickPhoto, downscale, ocr } from './camera.js';
 import { barChart, stackedMacro, lineChart } from './charts.js';
 import { I, $, $$, toast, sheet, confirmSheet, promptSheet, busy, foodThumb, ring } from './ui.js';
 
-export const VERSION = '1.1.3';
+export const VERSION = '1.1.4';
 const st = { tab: 'home', date: todayKey(), addMeal: null, added: 0, histMode: 'stats', histRange: 7, calMonth: null, chat: [] };
 let plan = null;
 const view = () => $('#view');
@@ -218,6 +218,7 @@ async function renderHome() {
         <div><small>Kalan</small><b class="${left < 0 ? 'neg' : ''}">${fmt(left)}</b></div>
       </div>
     </div>
+    ${floorCard()}
     <div class="maint">${I.scale}<span>${plan.effectiveGoal === 'koru' ? `Kilonu korumak için günde yaklaşık <b>${fmt(plan.tdee)} kcal</b> almalısın.` : `Kilonu korumak için günde ~<b>${fmt(plan.tdee)} kcal</b> yeterli. Hedefin için <b>${fmt(plan.calories)} kcal</b> (${plan.dailyDelta > 0 ? '+' : ''}${fmt(plan.dailyDelta)}).`}</span></div>
     ${isToday && weighDue() ? `<button class="card weigh" id="weigh-due">${I.scale}<div><b>Bugün tartılma günün</b><small>${S.settings.weighFreq === 'gunluk' ? 'Günlük tartı' : 'Haftalık tartı'} · Kilonu girmek için dokun</small></div>${I.right}</button>` : ''}
     <div class="card macros">
@@ -241,6 +242,10 @@ async function renderHome() {
   $('#d-today').onclick = () => { st.date = todayKey(); renderHome(); };
   $('#st-w').onclick = () => weightSheet();
   $('#weigh-due')?.addEventListener('click', () => weightSheet());
+  $('#fl-use')?.addEventListener('click', async () => {
+    S.profile.targetDate = plan.etaDate; await save('profile'); recompute();
+    toast('Hedef tarihin güncellendi'); renderHome();
+  });
   bindWater();
   $$('[data-add]').forEach(b => b.onclick = () => openAdd(b.dataset.add));
   $$('[data-entry]').forEach(b => b.onclick = () => editEntrySheet(entries.find(e => e.id === b.dataset.entry)));
@@ -273,6 +278,18 @@ function quickAddSheet(mealId, after) {
     if (st.tab === 'add') { st.added++; const h = $('.add-h'); let bd = $('.added-badge', h); if (!bd) { bd = document.createElement('span'); bd.className = 'added-badge'; h.appendChild(bd); } bd.textContent = `${st.added} eklendi`; }
     after?.();
   };
+}
+
+function floorCard() {
+  if (!plan.floorBound || plan.effectiveGoal !== 'ver' || !S.profile.targetDate) return '';
+  const d = plan.etaDate;
+  const dTxt = d ? `${parseKey(d).getDate()} ${TR_MONTHS[parseKey(d).getMonth()]} ${parseKey(d).getFullYear()}` : '—';
+  return `<div class="card floor">
+    <div class="fl-h"><span class="bang">!</span><div><b>Tarihin için günde ~${fmt(Math.max(0, plan.requiredCalories))} kcal gerekirdi</b><small>Hedefin ${fmt(plan.floor)} kcal'de tutuldu (alt sınır).</small></div></div>
+    <div class="fl-r">${I.flash}<span>Tarihine yetişmek için her gün ek olarak <b>~${fmt(plan.extraBurn)} kcal</b> hareketle yakman gerekir (yaklaşık <b>${fmt(plan.walkMin)} dk</b> tempolu yürüyüş).</span></div>
+    <div class="fl-r">${I.clock}<span>${fmt(plan.floor)} kcal ile hedefe ulaşabileceğin en yakın tarih: <b>${dTxt}</b></span></div>
+    ${d ? `<button class="btn ghost wide" id="fl-use">Hedef tarihimi ${dTxt} yap</button>` : ''}
+  </div>`;
 }
 
 function openAdd(mealId) {

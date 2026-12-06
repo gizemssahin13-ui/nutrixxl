@@ -488,3 +488,14 @@ select.input { background-image: linear-gradient(45deg, transparent 50%, var(--m
 .tools { grid-template-columns: repeat(5, 1fr); gap: 6px; }
 .tools button { font-size: 11px; padding: 11px 2px 9px; }
 .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0 8px; }
+.floor { border: 1.5px solid #E9C98A; background: #FFFBF2; }
+.fl-h { display: flex; gap: 12px; align-items: center; margin-bottom: 8px; }
+.fl-h div { display: flex; flex-direction: column; }
+.fl-h b { font-size: 15px; line-height: 1.3; }
+.fl-h small { color: var(--muted); }
+.bang { width: 30px; height: 30px; border-radius: 50%; background: var(--warn); color: #fff; font-weight: 800; font-size: 18px; display: grid; place-items: center; flex-shrink: 0; }
+.fl-r { display: flex; gap: 10px; align-items: flex-start; font-size: 13.5px; line-height: 1.4; padding: 7px 0; border-top: 1px solid var(--line); }
+.fl-r svg { width: 18px; height: 18px; flex-shrink: 0; color: var(--warn); margin-top: 1px; }
+.floor .btn.wide { margin: 8px 0 0; }
+[data-theme="dark"] .floor { background: #2A2416; border-color: #5A4A28; }
+[data-theme="dark"] .bang { color: #1A1406; }
