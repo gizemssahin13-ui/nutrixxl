@@ -154,9 +154,12 @@ export function computePlan(profile, today = todayKey()) {
     dailyDelta = calories - tdee;
     weeklyRate = (dailyDelta * 7) / KCAL_PER_KG;
     const fmtK = v => Math.round(v).toLocaleString('tr-TR');
+    var extraBurn = Math.max(0, floor - requiredCalories);
+    const walkKcalMin = (4.3 * p.weight * 3.5) / 200; // tempolu yürüyüş ≈ 4,3 MET
+    var walkMin = extraBurn / walkKcalMin;
     if (goal === 'ver' && p.targetDate) {
       const etaFloor = addDays(today, Math.ceil((Math.abs(diffKg) / Math.max(Math.abs(weeklyRate), 0.01)) * 7));
-      warnings.push({ level: 'danger', text: `Bu tarihe yetişmek için günde yaklaşık ${fmtK(Math.max(requiredCalories, 0))} kcal alman gerekirdi. Bu, ${p.sex === 'kadin' ? 'kadınlar' : 'erkekler'} için uzman gözetimi olmadan önerilen en düşük miktar olan ${floor} kcal'nin altında. Bu yüzden günlük hedefin ${floor} kcal'de tutuldu: haftada ~${round(Math.abs(weeklyRate), 2).toLocaleString('tr-TR')} kg verirsin ve hedefe yaklaşık ${etaFloor.split('-').reverse().join('.')} tarihinde ulaşırsın. Tarihine yetişmek için hareketini artırabilir (aktivite/egzersiz seviyesini güncelle) ya da tarihi ileri alabilirsin.`, floor: true });
+      warnings.push({ level: 'danger', text: `Bu tarihe yetişmek için günde yaklaşık ${fmtK(Math.max(requiredCalories, 0))} kcal alman gerekirdi. Bu, ${p.sex === 'kadin' ? 'kadınlar' : 'erkekler'} için uzman gözetimi olmadan önerilen en düşük miktar olan ${floor} kcal'nin altında. Bu yüzden günlük hedefin ${floor} kcal'de tutuldu: haftada ~${round(Math.abs(weeklyRate), 2).toLocaleString('tr-TR')} kg verirsin ve hedefe yaklaşık ${etaFloor.split('-').reverse().join('.')} tarihinde ulaşırsın. Tarihine yine de yetişmek istersen: ${floor} kcal yiyip her gün ek olarak ~${fmtK(extraBurn)} kcal hareketle yakman gerekir (yaklaşık ${fmtK(walkMin)} dakika tempolu yürüyüş). Profil'deki egzersiz sıklığını güncellersen hesap buna göre yenilenir.`, floor: true });
     } else {
       warnings.push({ level: 'warn', text: `Günlük kalori, güvenli alt sınır olan ${floor} kcal'nin altına düşürülmedi.` });
     }
@@ -192,7 +195,7 @@ export function computePlan(profile, today = todayKey()) {
     dailyDelta: round(dailyDelta), weeklyRate: round(weeklyRate, 2), effectiveGoal: goal,
     etaDays, etaDate, suggestedDate, unsafe, warnings, pace: p.pace || 'date', bmi: round(curBmi, 1), daysLeft,
     requestedWeekly: requestedWeekly == null ? null : round(goal === 'ver' ? -requestedWeekly : requestedWeekly, 2),
-    requiredCalories: round(requiredCalories), floorBound, floor,
+    requiredCalories: round(requiredCalories), floorBound, floor, extraBurn: floorBound ? round(extraBurn) : 0, walkMin: floorBound ? round(walkMin) : 0,
     bmiCat: bmiCategory(curBmi), targetBmi: targetBmi ? round(targetBmi, 1) : null, targetBmiCat: targetBmi ? bmiCategory(targetBmi) : null,
   };
 }

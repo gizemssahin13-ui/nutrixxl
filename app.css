@@ -476,3 +476,12 @@ select.input { background-image: linear-gradient(45deg, transparent 50%, var(--m
 [data-theme="dark"] .bmi.ok { background: #1E3324; color: #8FD3A0; }
 [data-theme="dark"] .bmi.warn { background: #3A2F1B; color: #E8C88A; }
 [data-theme="dark"] .bmi.danger { background: #3D231D; color: #F0A898; }
+.cal-d small.kg { font-size: 10px; color: var(--text); font-weight: 650; }
+.cal-d small.dd { font-size: 9px; font-weight: 700; }
+.cal-d.wdn { background: #E1F0E3; } .cal-d.wdn small.dd { color: #23733D; }
+.cal-d.wup { background: #F7EBD3; } .cal-d.wup small.dd { color: #8A6116; }
+.cal-d.wk { background: var(--sage-xl); }
+[data-theme="dark"] .cal-d.wdn { background: #1E3324; } [data-theme="dark"] .cal-d.wdn small.dd { color: #8FD3A0; }
+[data-theme="dark"] .cal-d.wup { background: #3A2F1B; } [data-theme="dark"] .cal-d.wup small.dd { color: #E8C88A; }
+.lwdn::before { background: #BFE0C5; } .lwup::before { background: #EBCF96; }
+.kvs b.up { color: var(--warn); } .kvs b.dn { color: #2F8F4E; }

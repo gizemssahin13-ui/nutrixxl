@@ -11,7 +11,7 @@ import { startScanner, pickPhoto, downscale, ocr } from './camera.js';
 import { barChart, stackedMacro, lineChart } from './charts.js';
 import { I, $, $$, toast, sheet, confirmSheet, promptSheet, busy, foodThumb, ring } from './ui.js';
 
-export const VERSION = '1.1.1';
+export const VERSION = '1.1.2';
 const st = { tab: 'home', date: todayKey(), addMeal: null, added: 0, histMode: 'stats', histRange: 7, calMonth: null, chat: [] };
 let plan = null;
 const view = () => $('#view');
@@ -226,7 +226,7 @@ async function renderHome() {
     </div>
     ${waterCard(st.date)}
     <div class="stats3">
-      <button class="card stat" id="st-w"><small>Mevcut kilo</small><b>${fmt(p.weight, 1)}<small> kg</small></b><span class="hint">${I.plus}</span></button>
+      <button class="card stat" id="st-w"><small>${S.weights.some(w => w.date === todayKey()) ? 'Bugünkü kilo' : 'Kilo · bugün gir'}</small><b>${fmt(p.weight, 1)}<small> kg</small></b><span class="hint">${I.plus}</span></button>
       <div class="card stat"><small>Hedef kilo</small><b>${fmt(p.targetWeight, 1)}<small> kg</small></b></div>
       <div class="card stat"><small>Hedefe kalan</small><b>${daysTxt[0]}<small> ${daysTxt[1]}</small></b></div>
     </div>
@@ -1080,7 +1080,7 @@ function localAnswer(text, entries) {
 // ---------------------------------------------------------------- geçmiş ve ilerleme
 async function renderHistory() {
   view().innerHTML = `<section class="hist"><header class="top"><div><small class="muted">İlerleme</small><h1>Geçmiş</h1></div></header>
-    <div class="seg big"><button data-hm="stats" class="${st.histMode === 'stats' ? 'on' : ''}">Grafikler</button><button data-hm="cal" class="${st.histMode === 'cal' ? 'on' : ''}">Takvim</button></div>
+    <div class="seg big"><button data-hm="stats" class="${st.histMode === 'stats' ? 'on' : ''}">Grafikler</button><button data-hm="cal" class="${st.histMode === 'cal' ? 'on' : ''}">Takvim (kilo)</button></div>
     <div id="h-body"><div class="loading-row"><div class="spinner sm"></div></div></div></section>`;
   transition();
   $$('[data-hm]').forEach(b => b.onclick = () => { st.histMode = b.dataset.hm; renderHistory(); });
@@ -1150,28 +1150,65 @@ function weekly(sums) {
 
 async function renderCalendar() {
   const base = st.calMonth || todayKey().slice(0, 7);
+  const mode = st.calMode || 'kilo';
   const [y, m] = base.split('-').map(Number);
   const first = new Date(y, m - 1, 1), daysIn = new Date(y, m, 0).getDate();
   const offset = (first.getDay() + 6) % 7;
   const keys = Array.from({ length: daysIn }, (_, i) => `${base}-${String(i + 1).padStart(2, '0')}`);
-  const existing = new Set(await allDayKeys());
-  const data = Object.fromEntries(await getDays(keys.filter(k => existing.has(k))));
   const today = todayKey();
+  const W = Object.fromEntries(S.weights.map(w => [w.date, w.kg]));
+  const sortedW = [...S.weights].sort((a2, b2) => a2.date.localeCompare(b2.date));
+  const prevKg = k => { const pv = sortedW.filter(w => w.date < k).pop(); return pv ? pv.kg : null; };
+  let data = {};
+  if (mode === 'kalori') {
+    const existing = new Set(await allDayKeys());
+    data = Object.fromEntries(await getDays(keys.filter(k => existing.has(k))));
+  }
   let cells = '<span></span>'.repeat(offset);
   for (const k of keys) {
-    const e = data[k]; const kc = e ? sumEntries(e).kcal : 0;
-    const cls = !e?.length ? '' : kc > plan.calories * 1.1 ? 'over' : kc >= plan.calories * 0.85 ? 'ok' : 'under';
-    cells += `<button class="cal-d ${cls} ${k === today ? 'today' : ''}" data-d="${k}" ${k > today ? 'disabled' : ''}><span>${+k.slice(8)}</span>${e?.length ? `<small>${fmt(kc)}</small>` : ''}</button>`;
+    const dis = k > today ? 'disabled' : '';
+    if (mode === 'kilo') {
+      const kg = W[k];
+      const pv = kg != null ? prevKg(k) : null;
+      const d = kg != null && pv != null ? kg - pv : null;
+      const cls = kg == null ? '' : d == null || Math.abs(d) < 0.05 ? 'wk' : d > 0 ? 'wup' : 'wdn';
+      cells += `<button class="cal-d ${cls} ${k === today ? 'today' : ''}" data-d="${k}" ${dis}><span>${+k.slice(8)}</span>${kg != null ? `<small class="kg">${fmt(kg, 1)}</small>${d != null && Math.abs(d) >= 0.05 ? `<small class="dd">${d > 0 ? '+' : ''}${fmt(d, 1)}</small>` : ''}` : ''}</button>`;
+    } else {
+      const en = data[k]; const kc = en ? sumEntries(en).kcal : 0;
+      const cls = !en?.length ? '' : kc > plan.calories * 1.1 ? 'over' : kc >= plan.calories * 0.85 ? 'ok' : 'under';
+      cells += `<button class="cal-d ${cls} ${k === today ? 'today' : ''}" data-d="${k}" ${dis}><span>${+k.slice(8)}</span>${en?.length ? `<small>${fmt(kc)}</small>` : ''}</button>`;
+    }
   }
-  $('#h-body').innerHTML = `<div class="card cal">
+  const monthW = sortedW.filter(w => w.date.startsWith(base));
+  let summary = '';
+  if (mode === 'kilo') {
+    if (monthW.length) {
+      const f = monthW[0], l = monthW[monthW.length - 1], ch = l.kg - f.kg;
+      const mn = Math.min(...monthW.map(w => w.kg)), mx = Math.max(...monthW.map(w => w.kg));
+      summary = `<div class="kvs mt">
+        <div><span>Ayın ilk kaydı (${+f.date.slice(8)} ${TR_MONTHS[m - 1]})</span><b>${fmt(f.kg, 1)} kg</b></div>
+        <div><span>Son kayıt (${+l.date.slice(8)} ${TR_MONTHS[m - 1]})</span><b>${fmt(l.kg, 1)} kg</b></div>
+        <div><span>Bu ay değişim</span><b class="${ch > 0 ? 'up' : ch < 0 ? 'dn' : ''}">${ch > 0 ? '+' : ''}${fmt(ch, 1)} kg</b></div>
+        <div><span>En düşük / en yüksek</span><b>${fmt(mn, 1)} / ${fmt(mx, 1)} kg</b></div>
+        <div><span>Tartıldığın gün</span><b>${monthW.length} gün</b></div></div>
+        ${monthW.length >= 2 ? lineChart(movingAverage(S.weights).filter(w => w.date.startsWith(base)).map(w => ({ label: String(+w.date.slice(8)), value: w.kg, avg: w.avg })), { avg: true, height: 160 }) : ''}`;
+    } else summary = '<p class="muted mt">Bu ay kilo kaydı yok. Bir güne dokunup o günün kilosunu girebilirsin.</p>';
+  }
+  $('#h-body').innerHTML = `<div class="seg">${[['kilo', 'Kilo'], ['kalori', 'Kalori']].map(([k2, l]) => `<button data-cm="${k2}" class="${mode === k2 ? 'on' : ''}">${l}</button>`).join('')}</div>
+    <div class="card cal">
     <div class="row between"><button class="icon-btn sm" id="c-prev">${I.left}</button><h3>${TR_MONTHS[m - 1]} ${y}</h3><button class="icon-btn sm" id="c-next" ${base >= today.slice(0, 7) ? 'disabled' : ''}>${I.right}</button></div>
     <div class="cal-g">${['Pt', 'Sa', 'Ça', 'Pe', 'Cu', 'Ct', 'Pz'].map(d => `<b>${d}</b>`).join('')}${cells}</div>
-    <div class="legend"><span class="lok">Hedefe yakın</span><span class="lund">Altında</span><span class="lov">Üstünde</span></div></div>
-    <p class="fine center">Bir güne dokunarak kayıtlarını görüntüleyebilir, düzenleyebilir veya silebilirsin.</p>`;
+    ${mode === 'kilo' ? '<div class="legend"><span class="lwdn">Önceki tartıya göre azaldı</span><span class="lwup">Arttı</span></div>' : '<div class="legend"><span class="lok">Hedefe yakın</span><span class="lund">Altında</span><span class="lov">Üstünde</span></div>'}
+    ${summary}</div>
+    <p class="fine center">${mode === 'kilo' ? 'Bir güne dokunarak o günün kilosunu girebilir veya düzeltebilirsin.' : 'Bir güne dokunarak yemek kayıtlarını görüntüleyebilir ve düzenleyebilirsin.'}</p>`;
   const shift = d => { const dt = new Date(y, m - 1 + d, 1); st.calMonth = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`; renderCalendar(); };
   $('#c-prev').onclick = () => shift(-1);
   $('#c-next').onclick = () => shift(1);
-  $$('[data-d]').forEach(b => b.onclick = () => { st.date = b.dataset.d; setTab('home'); });
+  $$('[data-cm]').forEach(b => b.onclick = () => { st.calMode = b.dataset.cm; renderCalendar(); });
+  $$('[data-d]').forEach(b => b.onclick = () => {
+    if (mode === 'kilo') weightSheet(b.dataset.d);
+    else { st.date = b.dataset.d; setTab('home'); }
+  });
 }
 
 // ---------------------------------------------------------------- profil ve ayarlar
