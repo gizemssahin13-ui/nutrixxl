@@ -13,7 +13,7 @@ import { startScanner, pickPhoto, downscale, ocr } from './camera.js';
 import { barChart, stackedMacro, lineChart } from './charts.js';
 import { I, $, $$, toast, sheet, confirmSheet, promptSheet, busy, foodThumb, ring } from './ui.js';
 
-export const VERSION = '1.2.3';
+export const VERSION = '1.2.4';
 const st = { tab: 'home', date: todayKey(), addMeal: null, added: 0, histMode: 'stats', histRange: 7, calMonth: null, chat: [] };
 let plan = null;
 const view = () => $('#view');
@@ -414,30 +414,66 @@ function showWeightInsights(date) {
 
 function waterGoal() { return S.settings.waterGoal || defaultWaterGoal(S.profile.weight); }
 function waterCard(date) {
-  const ml = S.water[date] || 0, goal = waterGoal(), g = S.settings.glass || 250;
+  const ml = S.water[date] || 0, goal = waterGoal(), g = S.settings.glass || 200;
   const cups = Math.max(1, Math.round(goal / g)), filled = Math.floor(ml / g);
   return `<div class="card water">
-    <div class="row between"><div><h3>Su</h3><small class="muted">${fmt(ml / 1000, 2)} / ${fmt(goal / 1000, 1)} L · bardak ${g} ml</small></div>
-      <div class="row gap"><button class="icon-btn sm" id="w-minus" ${ml ? '' : 'disabled'}>−</button><button class="add-pill water-add" id="w-plus">${I.plus}<span>${g} ml</span></button></div></div>
+    <div class="row between"><div><h3>Su</h3><small class="muted">${fmt(ml / 1000, 2)} / ${fmt(goal / 1000, 1)} L</small></div>
+      <div class="row gap"><button class="icon-btn sm" id="w-minus" ${ml ? '' : 'disabled'} aria-label="Son eklemeyi geri al">−</button><button class="add-pill water-add" id="w-plus">${I.plus}<span>${g} ml</span></button></div></div>
     <div class="cups">${Array.from({ length: Math.min(cups, 16) }, (_, i) => `<i class="${i < filled ? 'on' : ''}"></i>`).join('')}</div>
     <div class="bar w"><i style="width:${Math.min(100, ml / goal * 100)}%"></i></div>
+    <button class="w-set" id="w-set">${I.edit}<span>Bardak: ${g} ml · farklı miktar ekle veya ayarla</span></button>
   </div>`;
 }
+function setWater(nv) {
+  nv = Math.max(0, Math.round(nv));
+  S.water = { ...S.water, [st.date]: nv };
+  if (!nv) delete S.water[st.date];
+  return save('water');
+}
+function refreshWater() {
+  const old = $('.card.water'); if (!old) return;
+  const tmp = document.createElement('div'); tmp.innerHTML = waterCard(st.date);
+  old.replaceWith(tmp.firstElementChild); bindWater();
+}
+const waterLog = {}; // gün → bu oturumda eklenen miktarlar (geri al için)
+async function addWater(ml) {
+  const cur = S.water[st.date] || 0;
+  await setWater(cur + ml);
+  (waterLog[st.date] ||= []).push(ml);
+  refreshWater();
+  if (ml > 0 && cur < waterGoal() && cur + ml >= waterGoal()) toast('Günlük su hedefine ulaştın 💧');
+}
 function bindWater() {
-  const upd = async d => {
-    const g = S.settings.glass || 250;
-    const cur = S.water[st.date] || 0;
-    const nv = Math.max(0, cur + d * g);
-    S.water = { ...S.water, [st.date]: nv };
-    if (!nv) delete S.water[st.date];
-    await save('water');
-    const old = $('.card.water');
-    const tmp = document.createElement('div'); tmp.innerHTML = waterCard(st.date);
-    old.replaceWith(tmp.firstElementChild); bindWater();
-    if (d > 0 && cur < waterGoal() && nv >= waterGoal()) toast('Günlük su hedefine ulaştın 💧');
+  $('#w-plus')?.addEventListener('click', () => addWater(S.settings.glass || 200));
+  $('#w-minus')?.addEventListener('click', async () => {
+    const last = waterLog[st.date]?.pop() ?? (S.settings.glass || 200);
+    await setWater((S.water[st.date] || 0) - last); refreshWater();
+  });
+  $('#w-set')?.addEventListener('click', waterSheet);
+}
+function waterSheet() {
+  const g = S.settings.glass || 200;
+  const presets = [100, 150, 200, 250, 300, 330, 400, 500, 750, 1000];
+  const s = sheet(`<h3>Su</h3><p class="muted">Bugün: ${fmt((S.water[st.date] || 0) / 1000, 2)} L. Bardağının ne kadar aldığını bilmiyorsan, bir kez ölçü kabıyla doldurup bakman yeterli.</p>
+    <label class="fld"><span>Miktar</span><div class="numwrap"><input class="input big" id="ws-ml" inputmode="decimal" value="${g}"><span>ml</span></div></label>
+    <div class="chips-x mt">${presets.map(v => `<button class="chip ${v === g ? 'on' : ''}" data-wp="${v}">${v} ml</button>`).join('')}</div>
+    <label class="check"><input type="checkbox" id="ws-def" checked><span>Bunu bardak ölçüm olarak kaydet (+ düğmesi bu miktarı ekler)</span></label>
+    <button class="btn big mt" id="ws-add">${I.plus} Ekle</button>
+    <details class="wlist"><summary>Bugünkü toplamı elle düzelt</summary>
+      <div class="row gap mt"><div class="numwrap grow"><input class="input" id="ws-tot" inputmode="decimal" value="${S.water[st.date] || 0}"><span>ml</span></div><button class="btn" id="ws-totok">Kaydet</button></div></details>`);
+  const inp = $('#ws-ml', s.el);
+  $$('[data-wp]', s.el).forEach(b => b.onclick = () => { inp.value = b.dataset.wp; $$('[data-wp]', s.el).forEach(x => x.classList.toggle('on', x === b)); });
+  $('#ws-add', s.el).onclick = async () => {
+    const v = parseNum(inp.value);
+    if (!(v > 0 && v <= 3000)) { toast('Geçerli bir miktar gir (ml)', 'err'); return; }
+    if ($('#ws-def', s.el).checked) { S.settings.glass = Math.round(v); await save('settings'); }
+    s.close(); await addWater(Math.round(v)); toast(`${fmt(v)} ml su eklendi`);
   };
-  $('#w-plus')?.addEventListener('click', () => upd(1));
-  $('#w-minus')?.addEventListener('click', () => upd(-1));
+  $('#ws-totok', s.el).onclick = async () => {
+    const v = parseNum($('#ws-tot', s.el).value);
+    if (!(v >= 0 && v <= 15000)) { toast('Geçerli bir toplam gir', 'err'); return; }
+    await setWater(v); waterLog[st.date] = []; s.close(); refreshWater(); toast('Su toplamı güncellendi');
+  };
 }
 
 function measureSheet(date = todayKey()) {
@@ -1426,7 +1462,7 @@ async function renderProfile() {
       <div class="seg mt" id="theme-seg">${[['system', 'Sistem'], ['light', 'Açık'], ['dark', 'Koyu']].map(([k, l]) => `<button data-th="${k}" class="${S.settings.theme === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
     <div class="card"><h3>Su takibi</h3>
       <div class="row gap"><label class="fld grow"><span>Günlük hedef</span><div class="numwrap sm"><input class="input" id="wg" inputmode="decimal" value="${S.settings.waterGoal || ''}" placeholder="${defaultWaterGoal(p.weight)}"><span>ml</span></div></label>
-        <label class="fld grow"><span>Bardak</span><select class="input" id="gl">${[200, 250, 300, 330, 500].map(v => `<option value="${v}" ${+S.settings.glass === v ? 'selected' : ''}>${v} ml</option>`).join('')}</select></label></div>
+        <label class="fld grow"><span>Bardağın</span><div class="numwrap sm"><input class="input" id="gl" inputmode="decimal" value="${S.settings.glass || 200}"><span>ml</span></div></label></div>
       <p class="fine">Boş bırakırsan kilona göre otomatik hesaplanır (~33 ml/kg).</p></div>
     <div class="card"><h3>Kilo takibi</h3>
       <div class="seg mt" id="wf-seg">${[['gunluk', 'Her gün'], ['haftalik', 'Haftada bir'], ['serbest', 'Serbest']].map(([k, l]) => `<button data-wf="${k}" class="${S.settings.weighFreq === k ? 'on' : ''}">${l}</button>`).join('')}</div>
@@ -1478,7 +1514,7 @@ async function renderProfile() {
   $('#wd')?.addEventListener('change', async e => { S.settings.weighDay = +e.target.value; await saveSettings(); });
   $$('[data-sc]').forEach(b => b.onclick = async () => { S.settings.searchScope = b.dataset.sc; await saveSettings(); $$('[data-sc]').forEach(x => x.classList.toggle('on', x === b)); toast('Arama kapsamı güncellendi', 'info'); });
   $('#wg').onchange = async e => { const v = parseNum(e.target.value); S.settings.waterGoal = v >= 500 && v <= 8000 ? v : null; await saveSettings(); };
-  $('#gl').onchange = async e => { S.settings.glass = +e.target.value; await saveSettings(); };
+  $('#gl').onchange = async e => { const v = parseNum(e.target.value); if (v >= 30 && v <= 3000) { S.settings.glass = Math.round(v); await saveSettings(); toast('Bardak ölçüsü kaydedildi', 'info'); } else { e.target.value = S.settings.glass || 200; toast('30–3000 ml arası gir', 'err'); } };
   $$('input[name=aip]').forEach(r => r.onchange = () => { $$('.radio').forEach(l => l.classList.toggle('on', l.contains(r) && r.checked)); $('#gem-f').hidden = r.value !== 'gemini'; });
   const saveAi = async () => {
     S.settings.aiProvider = $('input[name=aip]:checked')?.value || 'auto';

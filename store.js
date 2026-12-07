@@ -73,7 +73,7 @@ export const S = {
     aiKey: '', aiModel: 'gemini-2.5-flash', aiEnabled: false, aiProvider: undefined,
     theme: 'system',            // system | light | dark
     waterGoal: null,            // ml; null → kiloya göre otomatik
-    glass: 250,                 // ml
+    glass: 200,                 // ml (kullanıcı ayarlayabilir)
     weighFreq: 'serbest',       // gunluk | haftalik | serbest
     weighDay: 1,                // haftalık tartı günü (0=Pazar)
     searchScope: 'world',       // world (Türkiye öncelikli, tüm dünya) | tr (sadece Türkiye)
