@@ -11,7 +11,7 @@ import { startScanner, pickPhoto, downscale, ocr } from './camera.js';
 import { barChart, stackedMacro, lineChart } from './charts.js';
 import { I, $, $$, toast, sheet, confirmSheet, promptSheet, busy, foodThumb, ring } from './ui.js';
 
-export const VERSION = '1.1.4';
+export const VERSION = '1.1.5';
 const st = { tab: 'home', date: todayKey(), addMeal: null, added: 0, histMode: 'stats', histRange: 7, calMonth: null, chat: [] };
 let plan = null;
 const view = () => $('#view');

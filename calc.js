@@ -95,6 +95,9 @@ export function computePlan(profile, today = todayKey()) {
   const maxDeficitByFloor = Math.max(0, tdee - floor);
   const maxLossWeekByFloor = (maxDeficitByFloor * 7) / KCAL_PER_KG;
   const safeLossWeek = Math.max(0, Math.min(maxLossWeek, maxLossWeekByFloor));
+  // Tarih yokken varsayılan tempo: haftada en fazla 0,5 kg ve günlük harcamanın en fazla %20'si kadar açık.
+  // (Düşük harcamalı kişileri doğrudan alt sınıra itmemek için.)
+  const defaultLossWeek = Math.min(DEFAULT_LOSS_KG_WEEK, maxLossWeek, (tdee * 0.20 * 7) / KCAL_PER_KG, safeLossWeek);
 
   let dailyDelta = 0;          // kalori farkı (+ fazla, - açık)
   let weeklyRate = 0;          // kg/hafta (+ al, - ver)
@@ -110,14 +113,14 @@ export function computePlan(profile, today = todayKey()) {
       daysLeft = daysBetween(today, p.targetDate);
       if (daysLeft <= 0) {
         warnings.push({ level: 'warn', text: 'Hedef tarih bugün veya geçmişte. Güvenli bir tempo ile hesaplandı.' });
-        weekly = goal === 'ver' ? Math.min(DEFAULT_LOSS_KG_WEEK, safeLossWeek) : DEFAULT_GAIN_KG_WEEK;
+        weekly = goal === 'ver' ? defaultLossWeek : DEFAULT_GAIN_KG_WEEK;
         unsafe = true;
       } else {
         weekly = absKg / (daysLeft / 7);
         requestedWeekly = weekly;
       }
     } else {
-      weekly = goal === 'ver' ? Math.min(DEFAULT_LOSS_KG_WEEK, safeLossWeek) : DEFAULT_GAIN_KG_WEEK;
+      weekly = goal === 'ver' ? defaultLossWeek : DEFAULT_GAIN_KG_WEEK;
     }
 
     const limit = goal === 'ver' ? safeLossWeek : MAX_GAIN_KG_WEEK;
