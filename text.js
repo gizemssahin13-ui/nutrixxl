@@ -52,7 +52,7 @@ function allowedTypos(len) {
  * Sorgu token'larının hedef metne uyum puanı (0 = eşleşme yok).
  * Önek eşleşmesi, tam kelime ve küçük yazım hatalarını dikkate alır.
  */
-export function matchScore(queryTokens, targetText) {
+export function matchScore(queryTokens, targetText, minToken = 0) {
   if (!queryTokens.length) return 0;
   const tt = tokens(targetText);
   if (!tt.length) return 0;
@@ -74,7 +74,7 @@ export function matchScore(queryTokens, targetText) {
       }
     }
     if (!best && q.length >= 3 && joined.replace(/ /g, '').includes(q)) best = 3; // "cikolatalıgofret" gibi bitişik yazım
-    if (!best) return 0; // her sorgu kelimesi bir şekilde eşleşmeli
+    if (!best || best < minToken) return 0; // her sorgu kelimesi (yeterince iyi) eşleşmeli
     score += best;
   }
   if (joined.startsWith(queryTokens.join(' '))) score += 4;

@@ -1,6 +1,7 @@
 // Yerel yemek hesaplayıcısı: "150 gram tavuk, 100 gram pilav ve bir kaşık yağ" gibi metinleri
 // yerel besin listesiyle hesaplar. Yapay zekâ DEĞİLDİR; kural tabanlıdır.
 import { norm, tokens, matchScore } from './text.js';
+import { householdUnits } from './measures.js';
 
 const NUMWORDS = {
   'yarim': 0.5, 'bucuk': 0.5, 'ceyrek': 0.25, 'bir': 1, 'iki': 2, 'uc': 3, 'dort': 4, 'bes': 5, 'alti': 6,
@@ -37,13 +38,14 @@ function parseQty(tok) {
 }
 
 export function findFood(text, foods) {
-  const q = tokens(text).filter(t => !['ve', 'ile', 'bir', 'de', 'da', 'icin', 'kac', 'kalori'].includes(t));
+  const q = tokens(text).filter(t => !['ve', 'ile', 'bir', 'de', 'da', 'icin', 'kac', 'kalori', 'tane', 'yedim', 'ictim'].includes(t));
   if (!q.length) return null;
   let best = null, bestScore = 0;
   for (const f of foods) {
-    const s = Math.max(matchScore(q, f.name), matchScore(q, f.alias || '') * 0.9);
+    // Hesapta yanlış ürün seçmemek için katı eşleşme: her kelime tam/önek ya da en fazla 1 harf hatalı olmalı
+    const s = Math.max(matchScore(q, f.name, 4), matchScore(q, f.alias || '', 4) * 0.9);
     // daha az kelimeli eşleşmeyi tercih et
-    const adj = s ? s - Math.max(0, tokens(f.name).length - q.length) * 0.3 + (f.def ? 3 : 0) : 0;
+    const adj = s ? s - Math.max(0, tokens(f.name).length - q.length) * 0.3 + (f.def ? 1 : 0) : 0;
     if (adj > bestScore) { best = f; bestScore = adj; }
   }
   return bestScore >= 4 * Math.min(q.length, 2) * 0.6 ? best : null;
@@ -51,15 +53,27 @@ export function findFood(text, foods) {
 
 /** Metni parçalara ayırır ve her parçayı hesaplar */
 export function quickCalc(input, foods) {
-  const parts = String(input)
+  // "yedim, içtim" gibi fiilleri ve dolgu kelimelerini temizle
+  input = String(input).replace(/(?<![\p{L}])(yedim|içtim|ictim|yedik|içtik|tükettim|aldım|aldim|bugün|bugun|sabah|öğlen|oglen|akşam|aksam|kahvaltıda|kahvaltida|öğlende|akşamda|ben|bir de|bide|biraz da|bi de)(?![\p{L}])/giu, ',');
+  const chunks = String(input)
     .replace(/(\d)[.,](\d)/g, '$1qq$2')                 // ondalıkları koru
-    .split(/\s*(?:,|;|\+|\n|\bve\b|\bile\b|\bartı\b|\barti\b)\s*/i)
-    .map(p => norm(p))
-    .flatMap(p => p.split(/(?<=[a-z])\s(?=\d)/))
-    .map(s => s.replace(/(\d)qq(\d)/g, '$1.$2').trim())
+    .split(/\s*(?:,|;|\+|\n|\.(?!\d)|\bve\b|\bile\b|\bartı\b|\barti\b|\bsonra\b|\bayrıca\b|\bayrica\b)\s*/i)
+    .map(p => norm(p).replace(/\b(yedim|yedik|ictim|ictik|aldim|tukettim|vardi|kadar|bugun|aksam|ogle|sabah|kahvaltida|yemekte)\b/g, ' ').replace(/\s+/g, ' ').trim())
     .filter(Boolean);
+  // "iki yumurta bir dilim ekmek" → sayı/sayı kelimesi gelince yeni parça başlat
+  const isQty = t => /^\d+(qq\d+)?(g|gr|gram|ml|kg)?$/.test(t) || (t in NUMWORDS && t !== 'bucuk');
+  const parts = [];
+  for (const ch of chunks) {
+    let cur = [];
+    for (const t of ch.split(' ')) {
+      if (isQty(t) && cur.some(x => !isQty(x) && !UNIT_PATTERNS.some(u => u.re.test(x) || u.next?.test(x)))) { parts.push(cur.join(' ')); cur = []; }
+      cur.push(t);
+    }
+    if (cur.length) parts.push(cur.join(' '));
+  }
+  for (let i = 0; i < parts.length; i++) parts[i] = parts[i].replace(/(\d)qq(\d)/g, '$1.$2').trim();
   const items = [], unknown = [];
-  for (const raw of parts) {
+  for (const raw of parts.filter(Boolean)) {
     const toks = raw.split(' ').filter(Boolean);
     let i = 0, qty = null, unit = null;
     const q1 = parseQty(toks[i]);
@@ -78,17 +92,36 @@ export function quickCalc(input, foods) {
     }
     const name = toks.slice(i).join(' ').replace(/\b(kac|kalori|eder|olur|toplam|kcal)\b/g, '').trim();
     if (!name) continue;
-    const food = findFood(name, foods);
-    if (!food) { unknown.push(name); continue; }
+    let food = findFood(name, foods);
+    if (!food) {
+      // "findik elma" gibi ayırıcısız yazımlar: iki yiyeceğe bölmeyi dene
+      const nt = name.split(' ');
+      let split = null;
+      for (let k = 1; k < nt.length && !split; k++) {
+        const a = findFood(nt.slice(0, k).join(' '), foods), b = findFood(nt.slice(k).join(' '), foods);
+        if (a && b) split = [a, b];
+      }
+      if (!split) { unknown.push(name); continue; }
+      food = split[0];
+      const extra = split[1];
+      const g2 = extra.units[0]?.g || 100;
+      items.push({ food: extra, grams: g2, label: extra.units[0] ? `1 ${extra.units[0].name}` : `100 ${extra.base}`, kcal: extra.per100.kcal * g2 / 100, protein: extra.per100.protein * g2 / 100, carbs: extra.per100.carbs * g2 / 100, fat: extra.per100.fat * g2 / 100 });
+    }
     if (qty == null) qty = 1;
     let grams, label;
     if (unit && unit.g === 1 || unit && unit.g === 1000) { grams = qty * unit.g; label = `${qty * unit.g} ${food.base}`; }
     else {
-      const uname = unit?.name;
-      const fu = food.units.find(u => uname && norm(u.name).startsWith(norm(uname))) ||
+      let uname = unit?.name;
+      // "bir bardak çay" → çay bardağı
+      if (uname === 'su bardağı' && !unit.next && /\bcay\b|kahve/.test(norm(food.name))) uname = 'çay bardağı';
+      const hh = householdUnits(food);
+      const allU = [...hh, ...food.units];               // tutarlı ev ölçüleri önce
+      const whole = !unit && qty < 1 ? food.units.find(u => /^tam /.test(norm(u.name))) : null;
+      const fu = whole || allU.find(u => uname && norm(u.name).startsWith(norm(uname))) ||
         (unit ? null : food.units[0]);
       if (fu) { grams = qty * fu.g; label = `${qty} ${fu.name}`; }
       else if (unit?.g) { grams = qty * unit.g; label = `${qty} ${unit.name}`; }
+      else if (unit && food.units[0]) { grams = qty * food.units[0].g; label = `${qty} ${food.units[0].name}`; } // "porsiyon" → yiyeceğin tipik porsiyonu
       else { grams = qty * 100; label = `${qty * 100} ${food.base}`; }
     }
     const f = grams / 100;
@@ -124,4 +157,51 @@ export function suggest({ remainingKcal, remainingProtein, mode }, foods) {
     if (out.length >= 6) break;
   }
   return out;
+}
+
+// ---------------------------------------------------------------- veritabanı tabanlı hesap motoru
+// Yapay zekâ (veya ayrıştırıcı) sadece "ne ve ne kadar" bilgisini verir; besin değerleri her zaman
+// veritabanındaki 100 g değerlerinden hesaplanır. Böylece aynı girdi her zaman aynı sonucu verir.
+export function resolveItems(items, pool) {
+  return items.map(it => {
+    let food = null;
+    const noDb = it.db === 'YOK';
+    if (it.db && !noDb) food = pool.find(f => f.name === it.db) || findFood(it.db, pool);
+    // Yapay zekâ veritabanında karşılığı olmadığını söylediyse zorla eşleştirme yapma (yanlış değer göstermemek için)
+    if (!food && it.name && !noDb) food = findFood(it.name, pool);
+    let grams = Number(it.grams) > 0 ? Number(it.grams) : null;
+    if (food && !grams && it.amount) {
+      const u = it.unit ? food.units.find(x => norm(x.name).startsWith(norm(it.unit))) : food.units[0];
+      grams = it.amount * (u ? u.g : 100);
+    }
+    if (!grams) grams = food?.units?.[0]?.g || 100;
+    if (food) {
+      const f = grams / 100, p = food.per100;
+      return { name: it.name || food.name, food, grams, src: 'db', kcal: p.kcal * f, protein: (p.protein || 0) * f, carbs: (p.carbs || 0) * f, fat: (p.fat || 0) * f };
+    }
+    // veritabanında yok → (varsa) yapay zekâ tahmini, açıkça işaretlenir
+    const e = it.est;
+    if (e && Number(e.kcal) >= 0 && Number(it.grams) > 0) {
+      const f = grams / Number(it.grams);
+      return { name: it.name, food: null, grams, src: 'est', estBase: { g: Number(it.grams), ...e }, kcal: e.kcal * f, protein: (e.protein || 0) * f, carbs: (e.carbs || 0) * f, fat: (e.fat || 0) * f };
+    }
+    return { name: it.name, food: null, grams, src: 'none', kcal: null, protein: null, carbs: null, fat: null };
+  });
+}
+
+export function recalcItem(r, grams) {
+  r.grams = grams;
+  if (r.src === 'db') { const f = grams / 100, p = r.food.per100; Object.assign(r, { kcal: p.kcal * f, protein: (p.protein || 0) * f, carbs: (p.carbs || 0) * f, fat: (p.fat || 0) * f }); }
+  else if (r.src === 'est') { const f = grams / r.estBase.g, e = r.estBase; Object.assign(r, { kcal: e.kcal * f, protein: (e.protein || 0) * f, carbs: (e.carbs || 0) * f, fat: (e.fat || 0) * f }); }
+  return r;
+}
+
+export function totalsOf(rows) {
+  return rows.reduce((t, r) => ({ kcal: t.kcal + (r.kcal || 0), protein: t.protein + (r.protein || 0), carbs: t.carbs + (r.carbs || 0), fat: t.fat + (r.fat || 0) }), { kcal: 0, protein: 0, carbs: 0, fat: 0 });
+}
+
+/** Yerel ayrıştırıcı sonucunu motor biçimine çevirir */
+export function localParse(text, pool) {
+  const r = quickCalc(text, pool);
+  return { rows: r.items.map(x => ({ name: x.food.name, food: x.food, grams: x.grams, src: 'db', kcal: x.kcal, protein: x.protein, carbs: x.carbs, fat: x.fat })), unknown: r.unknown };
 }

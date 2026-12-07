@@ -1,7 +1,7 @@
 // NUTRIX Service Worker
 // Yeni sürüm yayınlarken VERSION değerini artırın. Kullanıcı verileri IndexedDB'dedir;
 // bu dosya yalnızca uygulama dosyalarının önbelleğini yönetir ve verilere asla dokunmaz.
-const VERSION = '1.1.5';
+const VERSION = '1.2.3';
 const SHELL = `nutrix-shell-${VERSION}`;
 const VENDOR = 'nutrix-vendor-v1';   // büyük kütüphaneler (OCR/barkod), sürümler arasında korunur
 const IMAGES = 'nutrix-img-v1';      // ürün görselleri
@@ -10,7 +10,7 @@ const MAX_IMAGES = 400;
 const SHELL_FILES = [
   './', 'index.html', 'manifest.json', 'app.css',
   'app.js', 'store.js', 'calc.js', 'text.js', 'foods-tr.js', 'off.js', 'labelparse.js',
-  'quickcalc.js', 'ai.js', 'camera.js', 'charts.js', 'ui.js',
+  'quickcalc.js', 'ai.js', 'voice.js', 'measures.js', 'camera.js', 'charts.js', 'ui.js',
   'icon-192.png', 'icon-512.png', 'apple-touch-icon.png', 'maskable-512.png',
 ];
 // Büyük kütüphaneler (ilk kullanımda indirilir, sonra kalıcı önbellekte tutulur)

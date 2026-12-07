@@ -25,6 +25,7 @@ export function aiReady() {
 function offlineCheck() { if (!navigator.onLine) throw new Error('İnternet bağlantısı yok.'); }
 
 // ---------------------------------------------------------------- Gemini
+const opts_temp = o => (o && typeof o.temperature === 'number' ? o.temperature : 0.2);
 async function gemini({ system, messages, image, json, maxTokens = 1500 }) {
   const model = (S.settings.aiModel || 'gemini-2.5-flash').trim();
   const contents = messages.map((m, i) => {
@@ -32,7 +33,7 @@ async function gemini({ system, messages, image, json, maxTokens = 1500 }) {
     if (image && i === messages.length - 1) parts.unshift({ inline_data: { mime_type: 'image/jpeg', data: image.split(',')[1] } });
     return { role: m.role === 'user' ? 'user' : 'model', parts };
   });
-  const body = { contents, generationConfig: { temperature: 0.3, maxOutputTokens: maxTokens, ...(json ? { responseMimeType: 'application/json' } : {}) } };
+  const body = { contents, generationConfig: { temperature: opts_temp(arguments[0]), maxOutputTokens: maxTokens, ...(json ? { responseMimeType: 'application/json' } : {}) } };
   if (system) body.systemInstruction = { parts: [{ text: system }] };
   const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(S.settings.aiKey.trim())}`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
@@ -63,7 +64,7 @@ async function pollinations({ system, messages, image, json }) {
       msgs.push({ role: 'user', content: [{ type: 'text', text: m.content }, { type: 'image_url', image_url: { url: image } }] });
     } else msgs.push({ role: m.role === 'user' ? 'user' : 'assistant', content: m.content });
   });
-  const body = { model: 'openai', messages: msgs, referrer: 'nutrix', private: true };
+  const body = { model: 'openai', messages: msgs, referrer: 'nutrix', private: true, seed: 42 }; // bazı modeller sıcaklık parametresini kabul etmediği için sabit tohum (seed) kullanılır
   if (json) body.response_format = { type: 'json_object' };
   const endpoints = ['https://text.pollinations.ai/openai', 'https://gen.pollinations.ai/v1/chat/completions'];
   let r = null, lastErr = null;
@@ -175,18 +176,24 @@ function parseJson(text) {
 const CHAT_SYSTEM = (ctx) => `Sen NUTRIX uygulamasının Türkçe beslenme asistanısın. Kullanıcı Türkiye'de yaşıyor.
 Kurallar:
 - Her zaman Türkçe, kısa ve net yanıt ver.
-- Kalori ve makro tahminlerinde gerçekçi ol; değerlerin tahmini olduğunu belirt. Uydurma kesinlik gösterme.
+- Kalori ve makro SAYILARINI KENDİN HESAPLAMA VE YAZMA. Bir yemeği hesaplaman istendiğinde sadece yiyecekleri ve gramajlarını JSON bloğunda ver; sayılar uygulamanın besin veritabanından hesaplanıp kullanıcıya gösterilecek.
+- Kullanıcı "emin misin" gibi sorular sorarsa, yeni bilgi (porsiyon, malzeme, pişirme) vermediyse önceki miktarları DEĞİŞTİRME; değerlerin veritabanından geldiğini ve porsiyonu düzelterek kesinleştirebileceğini söyle.
 - Porsiyon, malzeme, pişirme yöntemi veya kullanılan yağ miktarı belirsizse ve sonucu ciddi değiştirecekse, önce en fazla 2 kısa soru sor. Kullanıcı "tahmin et" derse makul ortalama varsay ve varsayımı yaz.
 - Bir yemeğin/öğünün besin değerini hesapladığında yanıtının SONUNA mutlaka şu biçimde bir JSON bloğu ekle:
 \`\`\`nutrix
-{"name":"kısa yemek adı","items":[{"name":"...","grams":150,"kcal":0,"protein":0,"carbs":0,"fat":0}],"total":{"kcal":0,"protein":0,"carbs":0,"fat":0}}
+{"name":"kısa yemek adı","items":[{"name":"...","grams":150,"db":"veritabanı listesinden ad veya YOK","est":{"kcal":0,"protein":0,"carbs":0,"fat":0}}]}
 \`\`\`
 - Sadece soru soruyorsan veya genel öneri veriyorsan JSON bloğu ekleme.
 - Tıbbi teşhis koyma; sağlık sorunu belirtilirse uzmana yönlendir. Aşırı kısıtlayıcı diyet önerme.
+- "db" alanı için veritabanı listesi ve "est" kuralı: db listede yoksa "YOK" yaz ve sadece o zaman est ver.
+Veritabanı listesi: ${CHAT_DB.join(' | ')}
 Kullanıcının bugünkü durumu: ${ctx}`;
+let CHAT_DB = [];
+export function setChatDb(names) { CHAT_DB = names; }
 
 export async function chat(history, ctx) {
   const text = await complete({
+    temperature: 0,
     system: CHAT_SYSTEM(ctx),
     messages: history.map(m => ({ role: m.role === 'user' ? 'user' : 'assistant', content: m.text })),
   });
@@ -196,12 +203,33 @@ export async function chat(history, ctx) {
   return { text: text.replace(/```nutrix[\s\S]*?```/, '').trim(), meal };
 }
 
-export async function analyzeFoodPhoto(dataUrl) {
-  const prompt = `Bu fotoğraftaki yiyecekleri tanı (özellikle Türk mutfağı). Her yiyecek için tahmini gramajı ve besin değerlerini ver.
-Sadece JSON döndür, başka metin yazma:
-{"items":[{"name":"Türkçe ad","grams":0,"kcal":0,"protein":0,"carbs":0,"fat":0,"confidence":"yüksek|orta|düşük"}],"note":"kısa not (varsayımlar, emin olunamayanlar)"}
-Yiyecek yoksa items boş olsun. Gramaj tahminlerinde tabak boyutunu dikkate al.`;
-  return parseJson(await complete({ messages: [{ role: 'user', content: prompt }], image: dataUrl, json: true, maxTokens: 1200 }));
+const EXTRACT_RULES = (dbNames) => `Görevin SADECE yenilen yiyecekleri ve miktarlarını çıkarmak. Kalori hesaplamak senin işin değil; değerler uygulamanın veritabanından hesaplanacak.
+Kurallar:
+- Her yiyecek ayrı bir öğe olsun. Miktar belirtilmişse onu kullan, belirtilmemişse Türkiye'de tipik bir porsiyonu gram olarak tahmin et.
+- "db" alanına aşağıdaki veritabanı listesinden EN UYGUN adı AYNEN yaz. Uygun bir karşılık yoksa "YOK" yaz.
+- Sadece db "YOK" ise "est" alanına o gramaj için tahmini {kcal, protein, carbs, fat} değerlerini yaz; aksi hâlde est yazma.
+- Aynı girdiye her zaman aynı yanıtı ver. Kullanıcı yeni bilgi vermedikçe miktarları değiştirme.
+Veritabanı listesi: ${dbNames.join(' | ')}`;
+
+const extractCache = new Map();
+export async function extractFoods(text, dbNames) {
+  const key = provider() + '|' + text.trim().toLocaleLowerCase('tr-TR');
+  if (extractCache.has(key)) return extractCache.get(key);
+  const prompt = `${EXTRACT_RULES(dbNames)}
+
+Kullanıcının söylediği: "${text}"
+Sadece JSON döndür: {"items":[{"name":"kullanıcının dediği ad","grams":0,"db":"listeden ad veya YOK","est":{"kcal":0,"protein":0,"carbs":0,"fat":0}}]}`;
+  const r = parseJson(await complete({ messages: [{ role: 'user', content: prompt }], json: true, maxTokens: 900, temperature: 0 }));
+  extractCache.set(key, r);
+  return r;
+}
+
+export async function analyzeFoodPhoto(dataUrl, dbNames = []) {
+  const prompt = `Bu fotoğraftaki yiyecekleri tanı (özellikle Türk mutfağı) ve her birinin gramajını tabak boyutuna göre tahmin et.
+${EXTRACT_RULES(dbNames)}
+Sadece JSON döndür: {"items":[{"name":"Türkçe ad","grams":0,"db":"listeden ad veya YOK","confidence":"yüksek|orta|düşük","est":{"kcal":0,"protein":0,"carbs":0,"fat":0}}],"note":"kısa not (emin olunamayanlar)"}
+Yiyecek yoksa items boş olsun.`;
+  return parseJson(await complete({ messages: [{ role: 'user', content: prompt }], image: dataUrl, json: true, maxTokens: 1200, temperature: 0 }));
 }
 
 export async function identifyPackage(dataUrl) {

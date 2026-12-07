@@ -29,6 +29,7 @@ export const I = {
   copy: P('<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>'),
   scale: P('<path d="M12 3v3M5 21h14l-2-12H7z"/><circle cx="12" cy="13" r="2.5"/>'),
   flash: P('<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>'),
+  mic: P('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>'),
   send: P('<path d="M4 12 20 4l-6 16-3-7z"/>'),
   food: P('<path d="M7 3v8a2 2 0 0 0 2 2v8M7 3v5M11 3v5M17 3c-1.7 1.2-2.5 3.5-2.5 6.5 0 1.5.8 2.5 2.5 2.5V21"/>'),
   sparkle: P('<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6"/>'),
