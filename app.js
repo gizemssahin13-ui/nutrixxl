@@ -6,14 +6,14 @@ import { norm, tokens, matchScore, fmt, round, parseNum, todayKey, addDays, days
 import { searchProducts, getProduct } from './off.js';
 import { parseNutritionLabel } from './labelparse.js';
 import { quickCalc, suggest, resolveItems, recalcItem, totalsOf, localParse } from './quickcalc.js';
-import { startVoice, voiceSupported } from './voice.js';
+import { startVoice, voiceSupported, collapseRepeats } from './voice.js';
 import { householdUnits } from './measures.js';
 import { aiReady, chat as aiChat, analyzeFoodPhoto, identifyPackage, testAi, PROVIDERS, provider, providerLabel, extractFoods, setChatDb } from './ai.js';
 import { startScanner, pickPhoto, downscale, ocr } from './camera.js';
 import { barChart, stackedMacro, lineChart } from './charts.js';
 import { I, $, $$, toast, sheet, confirmSheet, promptSheet, busy, foodThumb, ring } from './ui.js';
 
-export const VERSION = '1.2.4';
+export const VERSION = '1.2.5';
 const st = { tab: 'home', date: todayKey(), addMeal: null, added: 0, histMode: 'stats', histRange: 7, calMonth: null, chat: [] };
 let plan = null;
 const view = () => $('#view');
@@ -1100,11 +1100,11 @@ function voiceSheet(mealId) {
       onEnd: () => { rec = null; mic.classList.remove('on'); hint.textContent = 'Kontrol et, gerekirse düzelt ve "Hesapla"ya bas.'; },
       onError: (m) => { rec = null; mic.classList.remove('on'); hint.textContent = m; ta.focus(); },
     });
-    if (rec) { mic.classList.add('on'); hint.textContent = 'Dinliyorum… Bitince mikrofona tekrar dokun.'; }
+    if (rec) { mic.classList.add('on'); hint.textContent = 'Dinliyorum… Susunca kendiliğinden durur; eklemek için tekrar dokun.'; }
   };
   $('#v-ok', s.el).onclick = async () => {
     rec?.stop();
-    const text = ta.value.trim();
+    const text = collapseRepeats(ta.value.trim());
     if (!text) { toast('Ne yediğini yaz veya söyle', 'err'); return; }
     s.close();
     await analyzeText(text, mealId);
